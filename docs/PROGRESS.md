@@ -25,9 +25,9 @@ Legend: **VERIFIED** = ran and observed. **COMPILES-ONLY** = builds but not run.
 
 | Crate | Verdict | Notes |
 |---|---|---|
-| `idevice` 0.1.68 (MIT, updated 2026-09) | Candidate — source review pending | Pure Rust iOS service library (lockdown, pair, afc, installation_proxy, amfi, house_arrest, …) behind feature flags; has a provider abstraction; TLS backends: aws-lc (default), ring, openssl. Must verify: provider trait pluggability for a custom usbmux transport, Android/aarch64 buildability, TLS backend choice (no openssl per project rules). |
+| `idevice` 0.1.68 (MIT, updated 2026-09) | CHOSEN (locked) | Source review done (see M1 research): `Idevice::new(Box<dyn ReadWrite>, label)` accepts our custom mux stream; `LockdownClient`/`PairingFile`/`AmfiClient` APIs verified; features `ring`+`pair`+`amfi` cross-compile for aarch64-linux-android (VERIFIED via cargo-ndk build). |
 | `isideload` 0.5.2 (MIT, updated 2026-10) | Candidate for M2–M4 | Apple ID auth (GrandSlam/SRP), anisette v3 remote provider (default URL `https://ani.iloader.app`), dev cert / App ID / provisioning profile management, signing, install. Used by CrossCode/iloader. Must verify Android buildability (reqwest/websocket deps) and license fit. |
-| `rusb` / libusb on Android | Pending decision | Project rules suggest `open_device_with_fd`; must verify rusb exposes fd wrapping on Android. Fallback (documented in M1 plan): raw `USBDEVFS_*` ioctls on the fd from `UsbDeviceConnection.getFileDescriptor()` — no libusb dependency. |
+| `rusb` / libusb on Android | REJECTED | 0.9.4 exposes no fd-wrapping (`open_device_with_fd`/`wrap_sys_device` absent — grep-verified). Transport = raw `USBDEVFS_BULK` ioctls on the fd from `UsbDeviceConnection.getFileDescriptor()`, no libusb dependency. |
 
 ### M1 research (USB mux + pairing) — findings, all source-verified
 
@@ -126,6 +126,36 @@ against an independent raw implementation, `@limrun/ui` `usbmux.ts`, WebUSB):
   AOSP since API 12 era). Public alternative `UsbDeviceConnection.bulkTransfer` exists but would
   push I/O into Kotlin; fd + ioctls keeps the mux layer in Rust as required.
 - Model friendly names: small static ProductType→name table, fallback = raw ProductType (real value).
+
+### Rust workspace + Gradle build wiring (M1 step 2)
+
+Rust workspace at `rust/` with three members:
+
+- `sidekick-usbmux` — userspace usbmux multiplexer (no Android deps; host-side unit tests).
+  Stub only for now; the mux implementation + framing tests land next.
+- `sidekick-core` — cdylib+rlib, UniFFI 0.33, `idevice` 0.1.68 pinned
+  (`default-features = false`, features `ring`/`pair`/`amfi`), composes usbmux + lockdown.
+  Smoke-test UDL exposes `core_version()` to prove the FFI pipeline.
+- `sidekick-bindgen` — vendored `uniffi-bindgen` wrapper (calls `uniffi_bindgen::bindings::generate`
+  with `TargetLanguage::Kotlin`), so no global `cargo install` is needed. Config from
+  `sidekick-core/uniffi.toml` (`package_name = com.example.core.real.uniffi`, `cdylib_name = sidekick_core`).
+
+Gradle (`app/build.gradle.kts`), all before `preBuild` so plain `assembleDebug` suffices:
+
+- `generateUniffiBindings` (Exec) → `cargo run -p sidekick-bindgen` writes Kotlin bindings to
+  `build/generated/uniffi/kotlin`, registered as a generated Kotlin source via
+  `androidComponents.onVariants { variant.sources.kotlin.addGeneratedSourceDirectory(...) }`
+  (AGP 9 built-in Kotlin: only the `kotlin` source set / variant API is supported).
+- `buildRust` (Exec) → `cargo ndk -t arm64-v8a -P 24 build --release -p sidekick-core`, output
+  `libsidekick_core.so` → `app/src/main/jniLibs/arm64-v8a`. NDK home resolved from
+  `local.properties` (`sdk.dir/ndk/<highest>`), exported as `ANDROID_NDK_HOME`.
+- `buildConfigField USE_FAKE_CORE` (default `false`, override `-PuseFake=true`) selects the core impl.
+- JNA dependency `net.java.dev.jna:jna:5.19.1@aar` (UniFFI Kotlin backend runtime; ≥5.12 required).
+
+**VERIFIED** — `./gradlew assembleDebug` BUILD SUCCESSFUL (2026-12-06). APK contains
+`lib/arm64-v8a/libsidekick_core.so` (549 KB, only `libdl`/`libc` NEEDED) and `libjnidispatch.so`
+(JNA). Generated `sidekick.kt` exposes `coreVersion()`. Cross-compile of `ring`/`idevice`/`uniffi`
+for aarch64-linux-android succeeds. `Cargo.lock` committed for reproducibility.
 
 ## Open issues
 

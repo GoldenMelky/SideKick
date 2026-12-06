@@ -1,0 +1,9 @@
+# UniFFI Kotlin backend configuration.
+#
+# - package_name: Kotlin package of the generated `sidekick.kt` bindings.
+# - cdylib_name:  name of the native library (without `lib` prefix / `.so`),
+#                 must match the cdylib produced by `cargo ndk` for the
+#                 sidekick-core crate (JNA loads `lib<cdylib_name>.so`).
+[bindings.kotlin]
+package_name = "com.example.core.real.uniffi"
+cdylib_name = "sidekick_core"

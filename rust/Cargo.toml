@@ -1,0 +1,7 @@
+[workspace]
+resolver = "2"
+members = ["sidekick-usbmux", "sidekick-core", "sidekick-bindgen"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"

@@ -1,4 +1,5 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.util.Properties
 
 plugins {
   alias(libs.plugins.android.application)
@@ -7,6 +8,89 @@ plugins {
   alias(libs.plugins.secrets)
   alias(libs.plugins.google.services)
 }
+
+// --- Rust / UniFFI integration (M1+) -----------------------------------------
+//
+// `buildRust` compiles the Rust core for arm64-v8a with cargo-ndk and drops
+// libsidekick_core.so into app/src/main/jniLibs/arm64-v8a; `generateUniffiBindings`
+// regenerates the Kotlin bindings from the UDL via the vendored sidekick-bindgen
+// tool. Both run before preBuild, so a plain `./gradlew assembleDebug` is enough.
+
+/** Cargo home binary resolution (Gradle daemons may have a minimal PATH). */
+fun cargoTool(name: String): String {
+  val f = File(System.getProperty("user.home"), ".cargo/bin/$name")
+  return if (f.canExecute()) f.absolutePath else name
+}
+
+/** Resolves ANDROID_NDK_HOME from local.properties (sdk.dir/ndk/<highest version>). */
+fun resolveNdkHome(): String? {
+  val props = Properties()
+  val lp = rootProject.file("local.properties")
+  if (lp.exists()) lp.inputStream().use { stream -> props.load(stream) }
+  val sdkDir =
+    props.getProperty("sdk.dir")
+      ?: System.getenv("ANDROID_HOME")
+      ?: System.getenv("ANDROID_SDK_ROOT")
+      ?: return null
+  return File(sdkDir, "ndk")
+    .listFiles()
+    ?.filter { it.isDirectory }
+    ?.maxByOrNull { it.name.substringBefore('.').toIntOrNull() ?: 0 }
+    ?.absolutePath
+}
+
+/** Exec task with a declared output directory, so the variant API can wire it. */
+abstract class GenerateUniFFIBindings : Exec() {
+  @get:OutputDirectory
+  abstract val outDir: DirectoryProperty
+}
+
+val useFakeCore = (providers.gradleProperty("useFake").orNull ?: "false").toBoolean()
+
+val rustDir = rootProject.file("rust")
+val udlFile = rustDir.resolve("sidekick-core/src/sidekick.udl")
+val uniffiToml = rustDir.resolve("sidekick-core/uniffi.toml")
+val uniffiBindingsOutDir = layout.buildDirectory.dir("generated/uniffi/kotlin")
+val jniLibsDir = file("src/main/jniLibs")
+val rustSoOutput = jniLibsDir.resolve("arm64-v8a/libsidekick_core.so")
+
+val generateUniffiBindings =
+  tasks.register<GenerateUniFFIBindings>("generateUniffiBindings") {
+    group = "sidekick"
+    description = "Genera i binding Kotlin UniFFI da sidekick.udl (tool vendored sidekick-bindgen)"
+    workingDir = rustDir
+    outDir.set(uniffiBindingsOutDir)
+    inputs.files(udlFile, uniffiToml)
+    inputs.dir(rustDir.resolve("sidekick-bindgen/src"))
+    commandLine(
+      cargoTool("cargo"), "run", "-q", "-p", "sidekick-bindgen", "--",
+      "--udl", udlFile.absolutePath,
+      "--out-dir", uniffiBindingsOutDir.get().asFile.absolutePath,
+    )
+  }
+
+val buildRust =
+  tasks.register<Exec>("buildRust") {
+    group = "sidekick"
+    description = "Compila il core Rust (sidekick-core) per arm64-v8a con cargo-ndk"
+    workingDir = rustDir
+    inputs.files(fileTree(rustDir) { exclude("target/**") })
+    outputs.file(rustSoOutput)
+    resolveNdkHome()?.let { environment("ANDROID_NDK_HOME", it) }
+    commandLine(
+      cargoTool("cargo"), "ndk", "-t", "arm64-v8a", "-P", "24",
+      "-o", jniLibsDir.absolutePath,
+      "build", "--release", "-p", "sidekick-core",
+    )
+  }
+
+tasks.named("preBuild") { dependsOn(generateUniffiBindings, buildRust) }
+
+androidComponents.onVariants { variant ->
+  variant.sources.kotlin
+    ?.addGeneratedSourceDirectory(generateUniffiBindings, GenerateUniFFIBindings::outDir)
+}
+// -----------------------------------------------------------------------------
 
 android {
   namespace = "com.example"
@@ -20,6 +104,10 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    // Selects the core implementation: false = RealSideloadCore (Rust), true = FakeSideloadCore.
+    // Override from the command line with -PuseFake=true.
+    buildConfigField("Boolean", "USE_FAKE_CORE", useFakeCore.toString())
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -121,6 +209,8 @@ dependencies {
   // implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
+  // JNA: runtime for the UniFFI-generated Kotlin bindings (>= 5.12.0 required).
+  implementation("net.java.dev.jna:jna:5.19.1@aar")
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
   // implementation(libs.okhttp)

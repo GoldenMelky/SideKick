@@ -1,0 +1,4 @@
+namespace sidekick {
+    /// Smoke-test function: proves the Rust -> Kotlin FFI pipeline end to end.
+    string core_version();
+};
