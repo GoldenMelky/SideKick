@@ -1,0 +1,806 @@
+package com.example.ui.screens
+
+import android.content.Intent
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.LockReset
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
+import com.example.core.AccountType
+import com.example.core.AppleAccount
+import com.example.core.LogLevel
+import com.example.ui.components.SectionHeader
+import com.example.ui.components.SideKickErrorState
+import com.example.ui.components.SideKickLoadingState
+import com.example.ui.components.StatusPill
+import com.example.ui.theme.LocalSideKickColors
+import com.example.ui.theme.MonoCodeStyle
+import com.example.ui.theme.SideKickTheme
+import com.example.viewmodel.AccountUiState
+import com.example.viewmodel.AccountViewModel
+import com.example.viewmodel.AnisetteTestStatus
+
+@Composable
+fun AccountRoute(
+    viewModel: AccountViewModel,
+    onShowSnackbar: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val exportedMsg = stringResource(R.string.account_logs_exported)
+
+    LaunchedEffect(viewModel) {
+        viewModel.events.collect { msg ->
+            onShowSnackbar(msg)
+        }
+    }
+
+    AccountScreen(
+        uiState = uiState,
+        onLogin = viewModel::login,
+        onSubmitTwoFactor = viewModel::submitTwoFactorCode,
+        onCancelTwoFactor = viewModel::cancelTwoFactor,
+        onLogout = viewModel::logout,
+        onTestAnisette = viewModel::testAnisette,
+        onSetLogLevel = viewModel::setLogLevel,
+        onSimulateRandomErrors = viewModel::setSimulateRandomErrors,
+        onClearCache = viewModel::clearCache,
+        onExportLogs = {
+            val sampleDiagnostic = "SideKick v1.0.0\nLogLevel=${uiState.logLevel}\nAnisette=${uiState.anisetteUrl}\nAccount=${uiState.account?.email ?: "none"}"
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, sampleDiagnostic)
+            }
+            context.startActivity(Intent.createChooser(intent, null))
+            onShowSnackbar(exportedMsg)
+        },
+        onRegenerateCert = viewModel::regenerateCertificate,
+        onResetPairing = viewModel::resetPairingFiles,
+        modifier = modifier
+    )
+}
+
+@Composable
+fun AccountScreen(
+    uiState: AccountUiState,
+    onLogin: (String, String) -> Unit,
+    onSubmitTwoFactor: (String) -> Unit,
+    onCancelTwoFactor: () -> Unit,
+    onLogout: () -> Unit,
+    onTestAnisette: (String) -> Unit,
+    onSetLogLevel: (LogLevel) -> Unit,
+    onSimulateRandomErrors: (Boolean) -> Unit,
+    onClearCache: () -> Unit,
+    onExportLogs: () -> Unit,
+    onRegenerateCert: () -> Unit,
+    onResetPairing: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (uiState.isLoading) {
+        SideKickLoadingState(modifier = modifier)
+        return
+    }
+
+    if (uiState.showTwoFactorPrompt) {
+        var twoFactorCode by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = onCancelTwoFactor,
+            icon = {
+                Icon(
+                    imageVector = Icons.Filled.Key,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = { Text(stringResource(R.string.account_2fa_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = stringResource(R.string.account_2fa_body),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    OutlinedTextField(
+                        value = twoFactorCode,
+                        onValueChange = { input ->
+                            if (input.length <= 6 && input.all { it.isDigit() }) {
+                                twoFactorCode = input
+                            }
+                        },
+                        label = { Text(stringResource(R.string.account_2fa_code_label)) },
+                        textStyle = MonoCodeStyle,
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("account_2fa_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { onSubmitTwoFactor(twoFactorCode) },
+                    enabled = twoFactorCode.length == 6,
+                    modifier = Modifier.testTag("account_2fa_verify_button")
+                ) {
+                    Text(stringResource(R.string.account_2fa_verify))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onCancelTwoFactor) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val isWide = maxWidth >= 720.dp
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            item {
+                Text(
+                    text = stringResource(R.string.account_screen_title),
+                    style = MaterialTheme.typography.headlineMedium
+                )
+            }
+
+            if (isWide) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            AppleAccountCard(
+                                account = uiState.account,
+                                isLoggingIn = uiState.isLoggingIn,
+                                onLogin = onLogin,
+                                onLogout = onLogout
+                            )
+                            AnisetteServerCard(
+                                initialUrl = uiState.anisetteUrl,
+                                status = uiState.anisetteStatus,
+                                statusMessage = uiState.anisetteMessage,
+                                onTest = onTestAnisette
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            AdvancedSettingsCard(
+                                logLevel = uiState.logLevel,
+                                simulateErrors = uiState.simulateRandomErrors,
+                                isBusy = uiState.isBusyAdvancedAction,
+                                onSetLogLevel = onSetLogLevel,
+                                onSimulateErrors = onSimulateRandomErrors,
+                                onClearCache = onClearCache,
+                                onExportLogs = onExportLogs,
+                                onRegenerateCert = onRegenerateCert,
+                                onResetPairing = onResetPairing
+                            )
+                            AboutCard()
+                        }
+                    }
+                }
+            } else {
+                item {
+                    AppleAccountCard(
+                        account = uiState.account,
+                        isLoggingIn = uiState.isLoggingIn,
+                        onLogin = onLogin,
+                        onLogout = onLogout
+                    )
+                }
+                item {
+                    AnisetteServerCard(
+                        initialUrl = uiState.anisetteUrl,
+                        status = uiState.anisetteStatus,
+                        statusMessage = uiState.anisetteMessage,
+                        onTest = onTestAnisette
+                    )
+                }
+                item {
+                    AdvancedSettingsCard(
+                        logLevel = uiState.logLevel,
+                        simulateErrors = uiState.simulateRandomErrors,
+                        isBusy = uiState.isBusyAdvancedAction,
+                        onSetLogLevel = onSetLogLevel,
+                        onSimulateErrors = onSimulateRandomErrors,
+                        onClearCache = onClearCache,
+                        onExportLogs = onExportLogs,
+                        onRegenerateCert = onRegenerateCert,
+                        onResetPairing = onResetPairing
+                    )
+                }
+                item {
+                    AboutCard()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppleAccountCard(
+    account: AppleAccount?,
+    isLoggingIn: Boolean,
+    onLogin: (String, String) -> Unit,
+    onLogout: () -> Unit
+) {
+    val ext = LocalSideKickColors.current
+    Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AccountCircle,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(28.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.account_card_title),
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                }
+                if (account != null && account.isSignedIn) {
+                    StatusPill(
+                        text = stringResource(
+                            if (account.accountType == AccountType.FREE) R.string.account_type_free
+                            else R.string.account_type_developer
+                        ),
+                        tint = MaterialTheme.colorScheme.primary,
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                    )
+                } else {
+                    StatusPill(
+                        text = stringResource(R.string.account_signed_out),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                    )
+                }
+            }
+
+            if (account != null && account.isSignedIn) {
+                Text(
+                    text = account.displayName,
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Text(
+                    text = account.email,
+                    style = MonoCodeStyle,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string.account_cert_expiry,
+                                account.certificateExpiryDays,
+                                account.certificateExpiryDate
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (account.certificateExpiryDays <= 2) ext.warning else ext.success
+                        )
+                        Text(
+                            text = stringResource(R.string.account_team_id, account.teamId),
+                            style = MonoCodeStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                OutlinedButton(
+                    onClick = onLogout,
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("account_logout_button")
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(R.string.account_btn_logout))
+                }
+            } else {
+                var email by remember { mutableStateOf("") }
+                var password by remember { mutableStateOf("") }
+                var showPassword by remember { mutableStateOf(false) }
+
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it },
+                    label = { Text(stringResource(R.string.account_login_email)) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("account_email_field")
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text(stringResource(R.string.account_login_password)) },
+                    singleLine = true,
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showPassword = !showPassword }) {
+                            Icon(
+                                imageVector = if (showPassword) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                contentDescription = null
+                            )
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("account_password_field")
+                )
+                Text(
+                    text = stringResource(R.string.account_login_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Button(
+                    onClick = { onLogin(email, password) },
+                    enabled = !isLoggingIn && email.isNotBlank() && password.isNotBlank(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("account_login_button")
+                ) {
+                    if (isLoggingIn) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Text(stringResource(R.string.account_btn_login))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AnisetteServerCard(
+    initialUrl: String,
+    status: AnisetteTestStatus,
+    statusMessage: String?,
+    onTest: (String) -> Unit
+) {
+    val ext = LocalSideKickColors.current
+    var urlText by remember(initialUrl) { mutableStateOf(initialUrl) }
+
+    Card(
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Dns,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = stringResource(R.string.account_anisette_section),
+                    style = MaterialTheme.typography.titleMedium
+                )
+            }
+
+            OutlinedTextField(
+                value = urlText,
+                onValueChange = { urlText = it },
+                label = { Text(stringResource(R.string.account_anisette_url)) },
+                textStyle = MonoCodeStyle,
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("account_anisette_url_field")
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                when (status) {
+                    AnisetteTestStatus.IDLE -> StatusPill(
+                        text = stringResource(R.string.account_anisette_idle),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                    )
+                    AnisetteTestStatus.TESTING -> CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp
+                    )
+                    AnisetteTestStatus.SUCCESS -> StatusPill(
+                        text = stringResource(R.string.account_anisette_ok),
+                        tint = ext.success,
+                        containerColor = ext.success.copy(alpha = 0.16f),
+                        icon = Icons.Filled.CloudDone
+                    )
+                    AnisetteTestStatus.FAILED -> StatusPill(
+                        text = stringResource(R.string.account_anisette_fail),
+                        tint = ext.danger,
+                        containerColor = ext.danger.copy(alpha = 0.16f),
+                        icon = Icons.Filled.CloudOff
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = { onTest(urlText) },
+                    enabled = status != AnisetteTestStatus.TESTING,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("account_test_anisette_button")
+                ) {
+                    Text(stringResource(R.string.account_anisette_test))
+                }
+            }
+
+            if (statusMessage != null) {
+                Text(
+                    text = statusMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (status == AnisetteTestStatus.FAILED) ext.danger else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdvancedSettingsCard(
+    logLevel: LogLevel,
+    simulateErrors: Boolean,
+    isBusy: Boolean,
+    onSetLogLevel: (LogLevel) -> Unit,
+    onSimulateErrors: (Boolean) -> Unit,
+    onClearCache: () -> Unit,
+    onExportLogs: () -> Unit,
+    onRegenerateCert: () -> Unit,
+    onResetPairing: () -> Unit
+) {
+    Card(
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            SectionHeader(title = stringResource(R.string.account_advanced_section))
+
+            Text(
+                text = stringResource(R.string.account_log_level),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LogLevel.entries.forEach { level ->
+                    FilterChip(
+                        selected = logLevel == level,
+                        onClick = { onSetLogLevel(level) },
+                        label = { Text(level.name) }
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = stringResource(R.string.account_simulate_errors),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(
+                    checked = simulateErrors,
+                    onCheckedChange = onSimulateErrors,
+                    modifier = Modifier.testTag("account_simulate_errors_switch")
+                )
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            AdvancedActionRow(
+                icon = Icons.Filled.CleaningServices,
+                label = stringResource(R.string.account_clear_cache),
+                enabled = !isBusy,
+                onClick = onClearCache,
+                testTag = "account_clear_cache_row"
+            )
+            AdvancedActionRow(
+                icon = Icons.Filled.Share,
+                label = stringResource(R.string.account_export_logs),
+                enabled = !isBusy,
+                onClick = onExportLogs,
+                testTag = "account_export_logs_row"
+            )
+            AdvancedActionRow(
+                icon = Icons.Filled.VerifiedUser,
+                label = stringResource(R.string.account_regen_cert),
+                enabled = !isBusy,
+                onClick = onRegenerateCert,
+                testTag = "account_regen_cert_row"
+            )
+            AdvancedActionRow(
+                icon = Icons.Filled.LockReset,
+                label = stringResource(R.string.account_reset_pairing),
+                enabled = !isBusy,
+                onClick = onResetPairing,
+                isDestructive = true,
+                testTag = "account_reset_pairing_row"
+            )
+        }
+    }
+}
+
+@Composable
+private fun AdvancedActionRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+    isDestructive: Boolean = false
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(vertical = 8.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (isDestructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = if (isDestructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
+
+@Composable
+private fun AboutCard() {
+    Card(
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Info,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Column {
+                Text(
+                    text = stringResource(R.string.account_about_title),
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Text(
+                    text = stringResource(R.string.account_about_version),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun AccountSignedInPreview() {
+    SideKickTheme {
+        AccountScreen(
+            uiState = AccountUiState(
+                account = AppleAccount(
+                    email = "marco.rossi@icloud.com",
+                    displayName = "Marco Rossi",
+                    accountType = AccountType.FREE,
+                    teamId = "SK881M4Q92",
+                    certificateExpiryDays = 6,
+                    certificateExpiryDate = "13 Dic 2026",
+                    isSignedIn = true,
+                    weeklyAppIdsUsed = 3,
+                    weeklyAppIdsMax = 10
+                ),
+                anisetteStatus = AnisetteTestStatus.SUCCESS,
+                anisetteMessage = "Server Anisette v3 operativo (latenza 42ms)"
+            ),
+            onLogin = { _, _ -> },
+            onSubmitTwoFactor = {},
+            onCancelTwoFactor = {},
+            onLogout = {},
+            onTestAnisette = {},
+            onSetLogLevel = {},
+            onSimulateRandomErrors = {},
+            onClearCache = {},
+            onExportLogs = {},
+            onRegenerateCert = {},
+            onResetPairing = {}
+        )
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun AccountSignedOutPreview() {
+    SideKickTheme {
+        AccountScreen(
+            uiState = AccountUiState(
+                account = null,
+                anisetteStatus = AnisetteTestStatus.FAILED,
+                anisetteMessage = "Server Anisette non raggiungibile (HTTP 503)."
+            ),
+            onLogin = { _, _ -> },
+            onSubmitTwoFactor = {},
+            onCancelTwoFactor = {},
+            onLogout = {},
+            onTestAnisette = {},
+            onSetLogLevel = {},
+            onSimulateRandomErrors = {},
+            onClearCache = {},
+            onExportLogs = {},
+            onRegenerateCert = {},
+            onResetPairing = {}
+        )
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun AccountLoadingPreview() {
+    SideKickTheme {
+        AccountScreen(
+            uiState = AccountUiState(isLoading = true),
+            onLogin = { _, _ -> },
+            onSubmitTwoFactor = {},
+            onCancelTwoFactor = {},
+            onLogout = {},
+            onTestAnisette = {},
+            onSetLogLevel = {},
+            onSimulateRandomErrors = {},
+            onClearCache = {},
+            onExportLogs = {},
+            onRegenerateCert = {},
+            onResetPairing = {}
+        )
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun AccountErrorPreview() {
+    SideKickTheme {
+        SideKickErrorState(
+            message = "Impossibile inizializzare il keychain locale.",
+            onRetry = {}
+        )
+    }
+}

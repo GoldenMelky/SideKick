@@ -1,0 +1,72 @@
+package com.example.ui.theme
+
+import androidx.compose.ui.graphics.Color
+
+// Obsidian Workbench Dark Palette
+val ObsidianBackground = Color(0xFF0B0E14)
+val ObsidianSurface = Color(0xFF121620)
+val ObsidianSurfaceLow = Color(0xFF141925)
+val ObsidianSurfaceContainer = Color(0xFF1A2030)
+val ObsidianSurfaceHigh = Color(0xFF22293D)
+val ObsidianSurfaceHighest = Color(0xFF2B334B)
+
+val CyanPrimary = Color(0xFF5AC8FA)
+val CyanOnPrimary = Color(0xFF002635)
+val CyanPrimaryContainer = Color(0xFF004C69)
+val CyanOnPrimaryContainer = Color(0xFFC7ECFF)
+
+val IndigoSecondary = Color(0xFF8E9CFF)
+val IndigoOnSecondary = Color(0xFF121B5C)
+val IndigoSecondaryContainer = Color(0xFF2B367A)
+val IndigoOnSecondaryContainer = Color(0xFFDDE1FF)
+
+val EmeraldTertiary = Color(0xFF34D399)
+val EmeraldOnTertiary = Color(0xFF003824)
+val EmeraldTertiaryContainer = Color(0xFF005237)
+val EmeraldOnTertiaryContainer = Color(0xFFA6F5D3)
+
+val CoralError = Color(0xFFFF6B6B)
+val CoralOnError = Color(0xFF470006)
+val CoralErrorContainer = Color(0xFF7A141D)
+val CoralOnErrorContainer = Color(0xFFFFDAD8)
+
+val SlateOutline = Color(0xFF3D4761)
+val SlateOutlineVariant = Color(0xFF283044)
+val LightTextPrimary = Color(0xFFE6ECF7)
+val LightTextSecondary = Color(0xFFA7B3C9)
+
+// Light Fallback Palette (when light theme is explicitly requested)
+val LightBackground = Color(0xFFF4F7FB)
+val LightSurface = Color(0xFFFFFFFF)
+val LightSurfaceContainer = Color(0xFFEAF0F7)
+val LightSurfaceHigh = Color(0xFFE0E8F2)
+val LightPrimary = Color(0xFF006491)
+val LightOnPrimary = Color(0xFFFFFFFF)
+val LightPrimaryContainer = Color(0xFFC7ECFF)
+val LightOnPrimaryContainer = Color(0xFF001E2E)
+val LightSecondary = Color(0xFF4452B0)
+val LightOnSecondary = Color(0xFFFFFFFF)
+val LightSecondaryContainer = Color(0xFFDFE2FF)
+val LightOnSecondaryContainer = Color(0xFF0A145A)
+val LightTertiary = Color(0xFF006C4A)
+val LightOnTertiary = Color(0xFFFFFFFF)
+val LightTertiaryContainer = Color(0xFF8EF7C7)
+val LightOnTertiaryContainer = Color(0xFF002114)
+val LightError = Color(0xFFBA1A1A)
+val LightOnError = Color(0xFFFFFFFF)
+val LightErrorContainer = Color(0xFFFFDAD6)
+val LightOnErrorContainer = Color(0xFF410002)
+val DarkTextPrimary = Color(0xFF131922)
+val DarkTextSecondary = Color(0xFF4B5568)
+val LightOutline = Color(0xFF727C91)
+val LightOutlineVariant = Color(0xFFC2C9D9)
+
+// Semantic Status Colors
+val StatusGreen = Color(0xFF34D399)
+val StatusGreenLight = Color(0xFF0F9D58)
+val StatusAmber = Color(0xFFFFB020)
+val StatusAmberLight = Color(0xFFD97706)
+val StatusRed = Color(0xFFFF5C5C)
+val StatusRedLight = Color(0xFFDC2626)
+val StatusCyan = Color(0xFF5AC8FA)
+val StatusCyanLight = Color(0xFF0284C7)

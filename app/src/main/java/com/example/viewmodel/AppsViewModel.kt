@@ -1,0 +1,146 @@
+package com.example.viewmodel
+
+import android.net.Uri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.core.FakeSideloadCore
+import com.example.core.IpaApp
+import com.example.core.IpaEdits
+import com.example.core.SideloadCore
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+sealed interface AppsUiState {
+    data object Loading : AppsUiState
+    data object Empty : AppsUiState
+    data class Error(val message: String) : AppsUiState
+    data class Success(
+        val apps: List<IpaApp>,
+        val activeCount: Int,
+        val isImporting: Boolean = false,
+        val busyAppId: String? = null
+    ) : AppsUiState
+}
+
+class AppsViewModel(
+    private val core: SideloadCore,
+    private val fakeCore: FakeSideloadCore
+) : ViewModel() {
+
+    private val _isImporting = MutableStateFlow(false)
+    private val _busyAppId = MutableStateFlow<String?>(null)
+    private val _errorBanner = MutableStateFlow<String?>(null)
+    private val _showActiveLimitDialog = MutableStateFlow(false)
+    val showActiveLimitDialog: StateFlow<Boolean> = _showActiveLimitDialog.asStateFlow()
+
+    private val _snackbarMessages = MutableSharedFlow<String>()
+    val snackbarMessages: SharedFlow<String> = _snackbarMessages.asSharedFlow()
+
+    val uiState: StateFlow<AppsUiState> = combine(
+        fakeCore.apps,
+        _isImporting,
+        _busyAppId,
+        _errorBanner
+    ) { apps, importing, busyId, err ->
+        when {
+            err != null -> AppsUiState.Error(err)
+            apps.isEmpty() -> AppsUiState.Empty
+            else -> AppsUiState.Success(
+                apps = apps,
+                activeCount = apps.count { it.isActive },
+                isImporting = importing,
+                busyAppId = busyId
+            )
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = AppsUiState.Loading
+    )
+
+    fun dismissLimitDialog() {
+        _showActiveLimitDialog.value = false
+    }
+
+    fun importIpa(uri: Uri) {
+        viewModelScope.launch {
+            _isImporting.value = true
+            val result = core.importIpa(uri)
+            _isImporting.value = false
+            result.onSuccess { app ->
+                _snackbarMessages.emit("${app.displayName} importata nella libreria")
+            }.onFailure { err ->
+                _snackbarMessages.emit(err.message ?: "Errore importazione IPA")
+            }
+        }
+    }
+
+    fun toggleAppActive(appId: String, active: Boolean) {
+        viewModelScope.launch {
+            val result = core.setAppActive(appId, active)
+            result.onFailure {
+                _showActiveLimitDialog.value = true
+            }
+        }
+    }
+
+    fun signApp(appId: String) {
+        viewModelScope.launch {
+            _busyAppId.value = appId
+            val result = fakeCore.signOnlyApp(appId)
+            _busyAppId.value = null
+            result.onSuccess { app ->
+                _snackbarMessages.emit("${app.displayName} firmata con successo")
+            }.onFailure { err ->
+                _snackbarMessages.emit(err.message ?: "Errore firma IPA")
+            }
+        }
+    }
+
+    fun deleteApp(appId: String) {
+        fakeCore.deleteApp(appId)
+        viewModelScope.launch {
+            _snackbarMessages.emit("App rimossa dalla libreria")
+        }
+    }
+
+    fun getAppById(appId: String): IpaApp? {
+        return fakeCore.apps.value.find { it.id == appId }
+    }
+
+    fun saveAppEdits(appId: String, edits: IpaEdits, onSaved: () -> Unit) {
+        viewModelScope.launch {
+            _busyAppId.value = appId
+            val result = core.editIpa(appId, edits)
+            _busyAppId.value = null
+            result.onSuccess { updated ->
+                _snackbarMessages.emit("Modifiche salvate per ${updated.displayName}")
+                onSaved()
+            }.onFailure { err ->
+                _snackbarMessages.emit(err.message ?: "Impossibile salvare le modifiche")
+            }
+        }
+    }
+
+    fun restoreOriginalApp(appId: String): IpaApp? {
+        val restored = fakeCore.resetAppToOriginal(appId)
+        if (restored != null) {
+            viewModelScope.launch {
+                _snackbarMessages.emit("Parametri originali ripristinati")
+            }
+        }
+        return restored
+    }
+
+    fun clearError() {
+        _errorBanner.value = null
+    }
+}

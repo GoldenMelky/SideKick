@@ -1,0 +1,6 @@
+{
+  "name": "SideKick",
+  "description": "Sideloader iOS per Android: firma file IPA con Apple ID gratuito e installa o aggiorna app su iPhone e iPad via USB o Wi-Fi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
