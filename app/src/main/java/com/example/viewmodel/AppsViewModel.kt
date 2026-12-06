@@ -3,7 +3,6 @@ package com.example.viewmodel
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.core.FakeSideloadCore
 import com.example.core.IpaApp
 import com.example.core.IpaEdits
 import com.example.core.SideloadCore
@@ -31,8 +30,7 @@ sealed interface AppsUiState {
 }
 
 class AppsViewModel(
-    private val core: SideloadCore,
-    private val fakeCore: FakeSideloadCore
+    private val core: SideloadCore
 ) : ViewModel() {
 
     private val _isImporting = MutableStateFlow(false)
@@ -45,7 +43,7 @@ class AppsViewModel(
     val snackbarMessages: SharedFlow<String> = _snackbarMessages.asSharedFlow()
 
     val uiState: StateFlow<AppsUiState> = combine(
-        fakeCore.apps,
+        core.apps,
         _isImporting,
         _busyAppId,
         _errorBanner
@@ -95,7 +93,7 @@ class AppsViewModel(
     fun signApp(appId: String) {
         viewModelScope.launch {
             _busyAppId.value = appId
-            val result = fakeCore.signOnlyApp(appId)
+            val result = core.signOnlyApp(appId)
             _busyAppId.value = null
             result.onSuccess { app ->
                 _snackbarMessages.emit("${app.displayName} firmata con successo")
@@ -106,14 +104,17 @@ class AppsViewModel(
     }
 
     fun deleteApp(appId: String) {
-        fakeCore.deleteApp(appId)
         viewModelScope.launch {
-            _snackbarMessages.emit("App rimossa dalla libreria")
+            core.deleteApp(appId).onSuccess {
+                _snackbarMessages.emit("App rimossa dalla libreria")
+            }.onFailure { err ->
+                _snackbarMessages.emit(err.message ?: "Impossibile rimuovere l'app")
+            }
         }
     }
 
     fun getAppById(appId: String): IpaApp? {
-        return fakeCore.apps.value.find { it.id == appId }
+        return core.apps.value.find { it.id == appId }
     }
 
     fun saveAppEdits(appId: String, edits: IpaEdits, onSaved: () -> Unit) {
@@ -130,14 +131,15 @@ class AppsViewModel(
         }
     }
 
-    fun restoreOriginalApp(appId: String): IpaApp? {
-        val restored = fakeCore.resetAppToOriginal(appId)
-        if (restored != null) {
-            viewModelScope.launch {
+    fun restoreOriginalApp(appId: String, onRestored: (IpaApp) -> Unit) {
+        viewModelScope.launch {
+            core.resetAppToOriginal(appId).onSuccess { restored ->
+                onRestored(restored)
                 _snackbarMessages.emit("Parametri originali ripristinati")
+            }.onFailure { err ->
+                _snackbarMessages.emit(err.message ?: "Impossibile ripristinare l'app")
             }
         }
-        return restored
     }
 
     fun clearError() {

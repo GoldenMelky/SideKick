@@ -87,7 +87,7 @@ fun EditIpaRoute(
     EditIpaScreen(
         app = app,
         onBack = onBack,
-        onRestoreOriginal = { viewModel.restoreOriginalApp(app.id) ?: app },
+        onRestoreOriginal = { done -> viewModel.restoreOriginalApp(app.id, done) },
         onSave = { edits ->
             viewModel.saveAppEdits(app.id, edits, onSaved = onBack)
         },
@@ -100,7 +100,7 @@ fun EditIpaRoute(
 fun EditIpaScreen(
     app: IpaApp,
     onBack: () -> Unit,
-    onRestoreOriginal: () -> IpaApp,
+    onRestoreOriginal: ((IpaApp) -> Unit) -> Unit,
     onSave: (IpaEdits) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -262,19 +262,20 @@ fun EditIpaScreen(
                     ) {
                         OutlinedButton(
                             onClick = {
-                                val restored = onRestoreOriginal()
-                                displayName = restored.displayName
-                                bundleId = restored.originalBundleId
-                                autoBundle = false
-                                version = restored.version
-                                buildNumber = restored.buildNumber
-                                minIosVersion = restored.minIosVersion
-                                iconUri = null
-                                removeExtensions = restored.removeExtensions
-                                removeDeviceLimit = restored.removeDeviceLimit
-                                enableFileSharing = restored.enableFileSharing
-                                forceDebugMode = restored.forceDebugMode
-                                extraEntitlements = restored.extraEntitlements
+                                onRestoreOriginal { restored ->
+                                    displayName = restored.displayName
+                                    bundleId = restored.originalBundleId
+                                    autoBundle = false
+                                    version = restored.version
+                                    buildNumber = restored.buildNumber
+                                    minIosVersion = restored.minIosVersion
+                                    iconUri = null
+                                    removeExtensions = restored.removeExtensions
+                                    removeDeviceLimit = restored.removeDeviceLimit
+                                    enableFileSharing = restored.enableFileSharing
+                                    forceDebugMode = restored.forceDebugMode
+                                    extraEntitlements = restored.extraEntitlements
+                                }
                             },
                             modifier = Modifier
                                 .weight(1f)
@@ -614,7 +615,7 @@ private fun EditIpaPreview() {
         EditIpaScreen(
             app = sample,
             onBack = {},
-            onRestoreOriginal = { sample },
+            onRestoreOriginal = { done -> done(sample) },
             onSave = {}
         )
     }

@@ -39,7 +39,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.example.core.FakeSideloadCore
+import com.example.core.SideloadCore
 import com.example.navigation.SideKickRoutes
 import com.example.navigation.SideKickTab
 import com.example.ui.screens.AccountRoute
@@ -57,24 +57,24 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun SideKickApp(
-    fakeCore: FakeSideloadCore = remember { FakeSideloadCore() },
+    core: SideloadCore,
     modifier: Modifier = Modifier
 ) {
-    val factory = remember(fakeCore) {
+    val factory = remember(core) {
         object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 return when {
                     modelClass.isAssignableFrom(DeviceViewModel::class.java) ->
-                        DeviceViewModel(fakeCore, fakeCore) as T
+                        DeviceViewModel(core) as T
                     modelClass.isAssignableFrom(AppsViewModel::class.java) ->
-                        AppsViewModel(fakeCore, fakeCore) as T
+                        AppsViewModel(core) as T
                     modelClass.isAssignableFrom(InstallViewModel::class.java) ->
-                        InstallViewModel(fakeCore, fakeCore) as T
+                        InstallViewModel(core) as T
                     modelClass.isAssignableFrom(WirelessViewModel::class.java) ->
-                        WirelessViewModel(fakeCore, fakeCore) as T
+                        WirelessViewModel(core) as T
                     modelClass.isAssignableFrom(AccountViewModel::class.java) ->
-                        AccountViewModel(fakeCore, fakeCore) as T
+                        AccountViewModel(core) as T
                     else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
                 }
             }

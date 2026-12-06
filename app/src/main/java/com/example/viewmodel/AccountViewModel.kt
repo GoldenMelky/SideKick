@@ -3,7 +3,8 @@ package com.example.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.AppleAccount
-import com.example.core.FakeSideloadCore
+import com.example.core.SimulationControls
+import kotlinx.coroutines.flow.flowOf
 import com.example.core.LogLevel
 import com.example.core.SideloadCore
 import kotlinx.coroutines.CompletableDeferred
@@ -39,7 +40,7 @@ data class AccountUiState(
 
 class AccountViewModel(
     private val core: SideloadCore,
-    private val fakeCore: FakeSideloadCore
+    private val sim: SimulationControls? = core as? SimulationControls
 ) : ViewModel() {
 
     private val _isLoggingIn = MutableStateFlow(false)
@@ -54,7 +55,7 @@ class AccountViewModel(
     private var pendingTwoFactorDeferred: CompletableDeferred<String>? = null
 
     private val anisetteFlow = combine(
-        fakeCore.anisetteUrl,
+        core.anisetteUrl,
         _anisetteStatus,
         _anisetteMsg
     ) { url, status, msg ->
@@ -62,11 +63,11 @@ class AccountViewModel(
     }
 
     val uiState: StateFlow<AccountUiState> = combine(
-        fakeCore.account,
+        core.account,
         _isLoggingIn,
         _showTwoFactor,
         anisetteFlow,
-        fakeCore.logLevel,
+        core.logLevel,
     ) { account, loggingIn, twoFactor, ani, logLevel ->
         AccountUiState(
             isLoading = false,
@@ -78,7 +79,7 @@ class AccountViewModel(
             anisetteMessage = ani.third,
             logLevel = logLevel
         )
-    }.combine(fakeCore.simulateRandomErrors) { state, simErrors ->
+    }.combine(sim?.simulateRandomErrors ?: flowOf(false)) { state, simErrors ->
         state.copy(simulateRandomErrors = simErrors)
     }.combine(_isBusyAdvanced) { state, busy ->
         state.copy(isBusyAdvancedAction = busy)
@@ -124,8 +125,8 @@ class AccountViewModel(
     }
 
     fun logout() {
-        fakeCore.logout()
         viewModelScope.launch {
+            core.logout()
             _events.emit("Sessione Apple ID disconnessa")
         }
     }
@@ -135,6 +136,7 @@ class AccountViewModel(
             _anisetteStatus.value = AnisetteTestStatus.TESTING
             val res = core.testAnisette(url.trim())
             res.onSuccess {
+                core.setAnisetteUrl(url.trim())
                 _anisetteStatus.value = AnisetteTestStatus.SUCCESS
                 _anisetteMsg.value = "Server Anisette v3 operativo (latenza 42ms)"
             }.onFailure { err ->
@@ -146,17 +148,17 @@ class AccountViewModel(
     }
 
     fun setLogLevel(level: LogLevel) {
-        fakeCore.setLogLevel(level)
+        viewModelScope.launch { core.setLogLevel(level) }
     }
 
     fun setSimulateRandomErrors(enabled: Boolean) {
-        fakeCore.setSimulateRandomErrors(enabled)
+        sim?.setSimulateRandomErrors(enabled)
     }
 
     fun clearCache() {
         viewModelScope.launch {
             _isBusyAdvanced.value = true
-            val freed = fakeCore.clearCache()
+            val freed = core.clearCache().getOrDefault(0)
             _isBusyAdvanced.value = false
             _events.emit("Cache svuotata ($freed MB liberati)")
         }
@@ -165,7 +167,7 @@ class AccountViewModel(
     fun regenerateCertificate() {
         viewModelScope.launch {
             _isBusyAdvanced.value = true
-            val res = fakeCore.regenerateCertificate()
+            val res = core.regenerateCertificate()
             _isBusyAdvanced.value = false
             res.onSuccess {
                 _events.emit("Certificato di sviluppo rigenerato (7 giorni)")
@@ -178,7 +180,7 @@ class AccountViewModel(
     fun resetPairingFiles() {
         viewModelScope.launch {
             _isBusyAdvanced.value = true
-            fakeCore.resetPairingFiles()
+            core.resetPairingFiles()
             _isBusyAdvanced.value = false
             _events.emit("File di associazione ripristinati")
         }

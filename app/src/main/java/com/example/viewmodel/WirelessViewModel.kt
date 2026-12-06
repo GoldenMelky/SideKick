@@ -3,7 +3,6 @@ package com.example.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.Device
-import com.example.core.FakeSideloadCore
 import com.example.core.RefreshStatus
 import com.example.core.RenewalHistoryItem
 import com.example.core.SideloadCore
@@ -38,8 +37,7 @@ data class WirelessUiState(
 )
 
 class WirelessViewModel(
-    private val core: SideloadCore,
-    private val fakeCore: FakeSideloadCore
+    private val core: SideloadCore
 ) : ViewModel() {
 
     private val _isScanning = MutableStateFlow(false)
@@ -77,7 +75,7 @@ class WirelessViewModel(
 
     val uiState: StateFlow<WirelessUiState> = combine(
         core.devices,
-        fakeCore.renewalHistory,
+        core.renewalHistory,
         settingsFlow,
         _error
     ) { devices, history, settings, err ->
@@ -101,7 +99,7 @@ class WirelessViewModel(
     )
 
     fun toggleDeviceAutoRefresh(deviceId: String, enabled: Boolean) {
-        fakeCore.toggleDeviceAutoRefresh(deviceId, enabled)
+        viewModelScope.launch { core.setDeviceAutoRefresh(deviceId, enabled) }
     }
 
     fun scanNetwork() {
@@ -116,7 +114,7 @@ class WirelessViewModel(
 
     fun addManualDevice(name: String, ip: String, onSuccess: () -> Unit) {
         viewModelScope.launch {
-            val res = fakeCore.addManualWirelessDevice(name, ip)
+            val res = core.addManualWirelessDevice(name, ip)
             res.onSuccess { dev ->
                 _events.emit("${dev.name} aggiunto ai dispositivi wireless")
                 onSuccess()

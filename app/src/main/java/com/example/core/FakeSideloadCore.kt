@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.update
 import java.util.UUID
 import kotlin.random.Random
 
-class FakeSideloadCore : SideloadCore {
+class FakeSideloadCore : SideloadCore, SimulationControls {
 
     private val random = Random(System.currentTimeMillis())
 
@@ -185,7 +185,7 @@ class FakeSideloadCore : SideloadCore {
     override val devices: Flow<List<Device>> = _devices.asStateFlow()
 
     private val _apps = MutableStateFlow(initialApps)
-    val apps: StateFlow<List<IpaApp>> = _apps.asStateFlow()
+    override val apps: StateFlow<List<IpaApp>> = _apps.asStateFlow()
 
     private val _account = MutableStateFlow<AppleAccount?>(
         AppleAccount(
@@ -200,23 +200,23 @@ class FakeSideloadCore : SideloadCore {
             weeklyAppIdsMax = 10
         )
     )
-    val account: StateFlow<AppleAccount?> = _account.asStateFlow()
+    override val account: StateFlow<AppleAccount?> = _account.asStateFlow()
 
     private val _renewalHistory = MutableStateFlow(initialHistory)
-    val renewalHistory: StateFlow<List<RenewalHistoryItem>> = _renewalHistory.asStateFlow()
+    override val renewalHistory: StateFlow<List<RenewalHistoryItem>> = _renewalHistory.asStateFlow()
 
     private val _simulateRandomErrors = MutableStateFlow(true)
-    val simulateRandomErrors: StateFlow<Boolean> = _simulateRandomErrors.asStateFlow()
+    override val simulateRandomErrors: StateFlow<Boolean> = _simulateRandomErrors.asStateFlow()
 
     private val _anisetteUrl = MutableStateFlow("https://ani.sidestore.io")
-    val anisetteUrl: StateFlow<String> = _anisetteUrl.asStateFlow()
+    override val anisetteUrl: StateFlow<String> = _anisetteUrl.asStateFlow()
 
     private val _logLevel = MutableStateFlow(LogLevel.INFO)
-    val logLevel: StateFlow<LogLevel> = _logLevel.asStateFlow()
+    override val logLevel: StateFlow<LogLevel> = _logLevel.asStateFlow()
 
     private var lastCacheSizeMb = 312
 
-    fun setSimulateRandomErrors(enabled: Boolean) {
+    override fun setSimulateRandomErrors(enabled: Boolean) {
         _simulateRandomErrors.value = enabled
     }
 
@@ -627,94 +627,32 @@ class FakeSideloadCore : SideloadCore {
         return Result.success(Unit)
     }
 
-    // Extra UI-state helpers backing interactive actions without altering SideloadCore contract
-    fun disconnectUsbDevice(deviceId: String) {
+    // ---- Contratto v2 ----
+    override suspend fun disconnectDevice(deviceId: String): Result<Unit> {
         _devices.update { list ->
             list.map {
                 if (it.id == deviceId) it.copy(isConnected = false, lastSeenText = "Disconnesso")
                 else it
             }
         }
+        return Result.success(Unit)
     }
 
-    fun simulateUsbConnect(paired: Boolean = true, devMode: Boolean = true) {
-        _devices.update { list ->
-            val exists = list.any { it.id == "dev-ipad-usb" }
-            if (exists) {
-                list.map {
-                    if (it.id == "dev-ipad-usb") {
-                        it.copy(
-                            isConnected = true,
-                            isPaired = paired,
-                            usbPermissionGranted = true,
-                            developerModeEnabled = devMode,
-                            lastSeenText = "Connesso ora"
-                        )
-                    } else it
-                }
-            } else initialDevices
-        }
-    }
-
-    fun enableDeveloperModeSimulated(deviceId: String) {
+    override suspend fun revealDeveloperMode(deviceId: String): Result<Unit> {
         _devices.update { list ->
             list.map { if (it.id == deviceId) it.copy(developerModeEnabled = true) else it }
         }
+        return Result.success(Unit)
     }
 
-    fun deleteApp(appId: String) {
-        _apps.update { list -> list.filterNot { it.id == appId } }
-    }
-
-    suspend fun signOnlyApp(appId: String): Result<IpaApp> {
-        delay(1300)
-        if (shouldFail(0.12f)) {
-            return Result.failure(IllegalStateException("Errore durante la firma locale dell'IPA."))
-        }
-        var signedApp: IpaApp? = null
-        _apps.update { list ->
-            list.map {
-                if (it.id == appId) {
-                    it.copy(
-                        status = AppStatus.SIGNED,
-                        daysRemaining = 7,
-                        hoursRemaining = 168
-                    ).also { updated -> signedApp = updated }
-                } else it
-            }
-        }
-        return signedApp?.let { Result.success(it) }
-            ?: Result.failure(NoSuchElementException("App non trovata"))
-    }
-
-    fun resetAppToOriginal(appId: String): IpaApp? {
-        var restored: IpaApp? = null
-        _apps.update { list ->
-            list.map { app ->
-                if (app.id == appId) {
-                    app.copy(
-                        bundleId = app.originalBundleId,
-                        iconUri = null,
-                        minIosVersion = "15.0",
-                        removeExtensions = true,
-                        removeDeviceLimit = false,
-                        enableFileSharing = false,
-                        forceDebugMode = false,
-                        extraEntitlements = ""
-                    ).also { restored = it }
-                } else app
-            }
-        }
-        return restored
-    }
-
-    fun toggleDeviceAutoRefresh(deviceId: String, enabled: Boolean) {
+    override suspend fun setDeviceAutoRefresh(deviceId: String, enabled: Boolean): Result<Unit> {
         _devices.update { list ->
             list.map { if (it.id == deviceId) it.copy(autoRefreshEnabled = enabled) else it }
         }
+        return Result.success(Unit)
     }
 
-    suspend fun addManualWirelessDevice(name: String, ipAddress: String): Result<Device> {
+    override suspend fun addManualWirelessDevice(name: String, ipAddress: String): Result<Device> {
         delay(900)
         if (ipAddress.isBlank() || !ipAddress.contains(".")) {
             return Result.failure(IllegalArgumentException("Indirizzo IP non valido (es. 192.168.1.50)."))
@@ -741,15 +679,70 @@ class FakeSideloadCore : SideloadCore {
         return Result.success(newDevice)
     }
 
-    fun logout() {
+    override suspend fun deleteApp(appId: String): Result<Unit> {
+        _apps.update { list -> list.filterNot { it.id == appId } }
+        return Result.success(Unit)
+    }
+
+    override suspend fun signOnlyApp(appId: String): Result<IpaApp> {
+        delay(1300)
+        if (shouldFail(0.12f)) {
+            return Result.failure(IllegalStateException("Errore durante la firma locale dell'IPA."))
+        }
+        var signedApp: IpaApp? = null
+        _apps.update { list ->
+            list.map {
+                if (it.id == appId) {
+                    it.copy(
+                        status = AppStatus.SIGNED,
+                        daysRemaining = 7,
+                        hoursRemaining = 168
+                    ).also { updated -> signedApp = updated }
+                } else it
+            }
+        }
+        return signedApp?.let { Result.success(it) }
+            ?: Result.failure(NoSuchElementException("App non trovata"))
+    }
+
+    override suspend fun resetAppToOriginal(appId: String): Result<IpaApp> {
+        var restored: IpaApp? = null
+        _apps.update { list ->
+            list.map { app ->
+                if (app.id == appId) {
+                    app.copy(
+                        bundleId = app.originalBundleId,
+                        iconUri = null,
+                        minIosVersion = "15.0",
+                        removeExtensions = true,
+                        removeDeviceLimit = false,
+                        enableFileSharing = false,
+                        forceDebugMode = false,
+                        extraEntitlements = ""
+                    ).also { restored = it }
+                } else app
+            }
+        }
+        return restored?.let { Result.success(it) }
+            ?: Result.failure(NoSuchElementException("App non trovata"))
+    }
+
+    override suspend fun logout(): Result<Unit> {
         _account.value = null
+        return Result.success(Unit)
     }
 
-    fun setLogLevel(level: LogLevel) {
+    override suspend fun setAnisetteUrl(url: String): Result<Unit> {
+        _anisetteUrl.value = url
+        return Result.success(Unit)
+    }
+
+    override suspend fun setLogLevel(level: LogLevel): Result<Unit> {
         _logLevel.value = level
+        return Result.success(Unit)
     }
 
-    suspend fun regenerateCertificate(): Result<Unit> {
+    override suspend fun regenerateCertificate(): Result<Unit> {
         delay(1100)
         if (shouldFail(0.10f)) {
             return Result.failure(IllegalStateException("Impossibile revocare il certificato precedente."))
@@ -760,7 +753,7 @@ class FakeSideloadCore : SideloadCore {
         return Result.success(Unit)
     }
 
-    suspend fun resetPairingFiles(): Result<Unit> {
+    override suspend fun resetPairingFiles(): Result<Unit> {
         delay(800)
         _devices.update { list ->
             list.map { it.copy(isPaired = false, autoRefreshEnabled = false) }
@@ -768,10 +761,30 @@ class FakeSideloadCore : SideloadCore {
         return Result.success(Unit)
     }
 
-    suspend fun clearCache(): Int {
+    override suspend fun clearCache(): Result<Int> {
         delay(500)
         val freed = lastCacheSizeMb
         lastCacheSizeMb = 0
-        return freed
+        return Result.success(freed)
+    }
+
+    // ---- Solo simulazione (SimulationControls) ----
+    override fun simulateUsbConnect(paired: Boolean, devMode: Boolean) {
+        _devices.update { list ->
+            val exists = list.any { it.id == "dev-ipad-usb" }
+            if (exists) {
+                list.map {
+                    if (it.id == "dev-ipad-usb") {
+                        it.copy(
+                            isConnected = true,
+                            isPaired = paired,
+                            usbPermissionGranted = true,
+                            developerModeEnabled = devMode,
+                            lastSeenText = "Connesso ora"
+                        )
+                    } else it
+                }
+            } else initialDevices
+        }
     }
 }

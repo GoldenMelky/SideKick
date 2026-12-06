@@ -13,7 +13,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             SideKickTheme(darkTheme = true, dynamicColor = true) {
-                SideKickApp()
+                SideKickApp(core = (application as SideKickApplication).core)
             }
         }
     }

@@ -2,9 +2,26 @@ package com.example.core
 
 import android.net.Uri
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 
+/**
+ * Contratto tra UI e core. La UI parla SOLO con questa interfaccia.
+ *
+ * v1 = i 10 membri originali. v2 = stato osservabile + le azioni che la UI
+ * richiedeva già (prima passavano da metodi extra del Fake).
+ * Convenzioni: ogni azione che può fallire restituisce Result; i messaggi di
+ * errore in Result.failure sono mostrati così come sono all'utente (italiano).
+ */
 interface SideloadCore {
+    // ---- Stato osservabile ----
     val devices: Flow<List<Device>>
+    val apps: StateFlow<List<IpaApp>>
+    val account: StateFlow<AppleAccount?>
+    val renewalHistory: StateFlow<List<RenewalHistoryItem>>
+    val anisetteUrl: StateFlow<String>
+    val logLevel: StateFlow<LogLevel>
+
+    // ---- v1 ----
     suspend fun pair(deviceId: String): Result<Unit>
     suspend fun importIpa(uri: Uri): Result<IpaApp>
     suspend fun editIpa(id: String, edits: IpaEdits): Result<IpaApp>
@@ -19,6 +36,40 @@ interface SideloadCore {
     fun refreshAll(): Flow<RefreshEvent>
     suspend fun scanWirelessDevices(): List<Device>
     suspend fun testAnisette(url: String): Result<Unit>
+
+    // ---- v2: dispositivi ----
+    /** Chiude la sessione con il dispositivo (lockdown/usbmux) senza cancellare il pairing. */
+    suspend fun disconnectDevice(deviceId: String): Result<Unit>
+
+    /** Fa comparire "Modalità sviluppatore" nelle Impostazioni iOS. Lo stato reale arriva da Device.developerModeEnabled. */
+    suspend fun revealDeveloperMode(deviceId: String): Result<Unit>
+    suspend fun setDeviceAutoRefresh(deviceId: String, enabled: Boolean): Result<Unit>
+    suspend fun addManualWirelessDevice(name: String, ipAddress: String): Result<Device>
+
+    // ---- v2: libreria IPA ----
+    suspend fun signOnlyApp(appId: String): Result<IpaApp>
+    suspend fun deleteApp(appId: String): Result<Unit>
+    suspend fun resetAppToOriginal(appId: String): Result<IpaApp>
+
+    // ---- v2: account e impostazioni ----
+    suspend fun logout(): Result<Unit>
+    suspend fun setAnisetteUrl(url: String): Result<Unit>
+    suspend fun setLogLevel(level: LogLevel): Result<Unit>
+    suspend fun regenerateCertificate(): Result<Unit>
+    suspend fun resetPairingFiles(): Result<Unit>
+
+    /** Restituisce i MB liberati. */
+    suspend fun clearCache(): Result<Int>
+}
+
+/**
+ * Solo per il Fake: controlli di simulazione per provare la UI.
+ * Il core reale NON li implementa; i ViewModel li usano solo se presenti.
+ */
+interface SimulationControls {
+    val simulateRandomErrors: StateFlow<Boolean>
+    fun setSimulateRandomErrors(enabled: Boolean)
+    fun simulateUsbConnect(paired: Boolean, devMode: Boolean)
 }
 
 enum class ConnectionType {

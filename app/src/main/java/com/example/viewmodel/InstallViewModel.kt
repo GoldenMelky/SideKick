@@ -4,7 +4,6 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.Device
-import com.example.core.FakeSideloadCore
 import com.example.core.InstallStage
 import com.example.core.InstallStep
 import com.example.core.IpaApp
@@ -49,8 +48,7 @@ fun defaultInstallSteps(): List<InstallStep> = listOf(
 )
 
 class InstallViewModel(
-    private val core: SideloadCore,
-    private val fakeCore: FakeSideloadCore
+    private val core: SideloadCore
 ) : ViewModel() {
 
     private val _selectedAppId = MutableStateFlow<String?>(null)
@@ -103,9 +101,9 @@ class InstallViewModel(
     }
 
     val uiState: StateFlow<InstallUiState> = combine(
-        fakeCore.apps,
+        core.apps,
         core.devices,
-        fakeCore.account,
+        core.account,
         selectionFlow,
         pipelineFlow
     ) { apps, devices, account, sel, pipe ->
@@ -197,7 +195,7 @@ class InstallViewModel(
             )
 
             if (current.signOnlyExport) {
-                val res = fakeCore.signOnlyApp(app.id)
+                val res = core.signOnlyApp(app.id)
                 res.onSuccess {
                     _steps.value = _steps.value.map { step ->
                         if (step.stage == InstallStage.UPLOAD || step.stage == InstallStage.INSTALLATION) {

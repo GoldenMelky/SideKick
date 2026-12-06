@@ -3,7 +3,7 @@ package com.example.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.Device
-import com.example.core.FakeSideloadCore
+import com.example.core.SimulationControls
 import com.example.core.SideloadCore
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,7 +29,7 @@ sealed interface DeviceUiState {
 
 class DeviceViewModel(
     private val core: SideloadCore,
-    private val fakeCore: FakeSideloadCore? = core as? FakeSideloadCore
+    private val sim: SimulationControls? = core as? SimulationControls
 ) : ViewModel() {
 
     private val _isPairing = MutableStateFlow(false)
@@ -86,12 +86,12 @@ class DeviceViewModel(
     }
 
     fun disconnectDevice(deviceId: String) {
-        fakeCore?.disconnectUsbDevice(deviceId)
+        viewModelScope.launch { core.disconnectDevice(deviceId) }
     }
 
     fun simulateConnect(paired: Boolean = true, devMode: Boolean = true) {
         _forcedError.value = null
-        fakeCore?.simulateUsbConnect(paired = paired, devMode = devMode)
+        sim?.simulateUsbConnect(paired = paired, devMode = devMode)
     }
 
     fun simulateError() {
@@ -100,10 +100,14 @@ class DeviceViewModel(
 
     fun clearErrorAndRetry() {
         _forcedError.value = null
-        fakeCore?.simulateUsbConnect(paired = true, devMode = true)
+        sim?.simulateUsbConnect(paired = true, devMode = true)
     }
 
     fun markDeveloperModeEnabled(deviceId: String) {
-        fakeCore?.enableDeveloperModeSimulated(deviceId)
+        viewModelScope.launch {
+            core.revealDeveloperMode(deviceId).onFailure { err ->
+                _events.emit(err.message ?: "Impossibile attivare la Modalità sviluppatore")
+            }
+        }
     }
 }
