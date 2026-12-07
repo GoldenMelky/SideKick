@@ -238,8 +238,76 @@ delivery (real iPad on OTG).
 - `git push -u origin feat/real-core` still blocked (no credentials); all commits on
   `feat/real-core` remain local (11 ahead of `origin/main` at delivery time).
 
+### M1 on-device debugging round 1 (2026-12-07, user testing with real iPad on OTG)
+
+First on-device run with the iPad attached (phone over Wi-Fi adb): the app loads the native core
+(`sidekick-core versione: 0.1.0`) but `openDevice` fails with
+`SidekickException$LockdownException` (Rust log: `lockdown/idevice error: device socket io failed`
+= `idevice::IdeviceError::Socket(io::Error)`, whose payload hides in `source()`). USB open/claim/fd
+succeed: `aperto /dev/bus/usb/001/002: fd=121 config=3 epIn=133 epOut=4 maxPkt=512`.
+One crash found and fixed: `IllegalArgumentException: current must not be NaN` in
+`LinearProgressIndicator` — the real core honestly reports `totalStorageGb = 0` pre-pairing and the
+UI computed `0/0`.
+
+**Fix `b09718f`** — `fix: switch USB configuration before claiming the usbmux interface`.
+The iPad attaches in PTP configuration (id=1) which has **no** usbmux interface; usbmux
+(0xFF/0xFE/2) only exists in config id=3 ("PTP + Apple Mobile Device"). `UsbBridge.open` now scans
+all configurations, calls `setConfiguration` (public since API 21; `false` tolerated = already
+active), re-fetches the device for fresh descriptors, then claims. Verified in logcat (fd/config/
+endpoints line above).
+
+**Fix `b0ffbfc`** — `fix: guard storage ratio against 0/0 NaN crash on unpaired devices`.
+One-line guard in `DispositivoScreen.kt` (documented bugfix exception to the no-UI-changes rule).
+
+User-reported bugs still open after these two fixes (both traced to the same root cause — the
+`LockdownError` above — because `openAndTrack` removes the entry when Rust refuses, and the
+placeholder entry has `handle == null`):
+
+1. **Permission persistence**: with the dialog answered "Sempre", the iPad shows on first grant but
+   never reappears after app restart / USB reconnect; only re-appears after revoking the permission
+   in system settings (dialog comes back → placeholder path). Expected: with `hasPermission == true`
+   at startup, `openAndTrack` should succeed and the device should list with real info.
+2. **"Associa dispositivo" says "Concedi il permesso USB…"**: that is the `entry.handle == null`
+   path (placeholder entry), i.e. the open failed — same root cause. Nothing appears on the iPad
+   (unlocked) because the pairing request never reaches lockdown.
+
+**Commit `233a057`** — `feat: wire-level diagnostics for mux handshake, TCP state and lockdown
+errors`. observability only, no behaviour change: mux handshake steps (endpoints, VERSION
+major/minor, negotiated framing), per-packet RX trace (TCP flags/seq/ack/win/payload-len, CONTROL
+length, unknown-protocol hex dump), SYN-ACK/RST/teardown state transitions, read-loop errors with
+a hex dump of the buffered bytes (`StreamParser::peek`/`buffered`), `map_idevice_error` /
+`map_io_error` now walk the full `source()` chain (this is what hid the real io::Error), and
+`connect_lockdown` logs each step. Host tests 17/17, clippy 0.
+
+**Commit `67597ba`** — `fix: match usbmuxd wire behaviour exactly`. Line-by-line comparison of
+`sidekick-usbmux` against usbmuxd `src/device.c` + `src/usb.h` (the reference implementation that
+works against real devices) found three divergences, all fixed:
+
+- **Data packets were sent with `PSH|ACK`; usbmuxd sends plain `TH_ACK` and never PSH**
+  (`device_client_process`). The device side is strict about flags — usbmuxd itself tears a
+  connection down on any non-`TH_ACK` packet while connected (`device_tcp_input`). Prime suspect
+  for the failure right after the TCP handshake: SYN/SYN-ACK/final-ACK all succeed, the first
+  lockdown data packet is rejected → RST/teardown → `Socket(io::Error)` → `LockdownException`.
+- `MuxConnection::poll_shutdown` sent `FIN|ACK`; usbmuxd `connection_teardown` only ever sends RST.
+- mux `rx_seq` echo now covers Unknown-protocol packets too (usbmuxd refreshes `dev->rx_seq` from
+  *every* v2 packet before the protocol dispatch).
+
+Constants re-verified against `usb.h`: `USB_MRU = 16384`, `USB_MTU = 3 × 16384`, packet size 512,
+VID `0x5ac`, interface 0xFF/0xFE/2 — all already matching. Also confirmed: the SETUP packet carries
+the 1-byte `0x07` payload (usbmuxd `device_version_input`), and our stream parser deliberately does
+not validate the v2 magic on ingress (host→device `0xFEEDFACE`, device→host may differ).
+
+APK rebuilt (12:35) with both commits; installation + logcat capture pending — the test phone was
+offline at build time.
+
 ## Open issues
 
+- **M1 acceptance still not passed**: on-device `LockdownError` on the first lockdown request.
+  Two candidate outcomes pending the next on-device run with build 12:35: either the `PSH|ACK`
+  fix resolves it, or the new diagnostics pinpoint the exact failure (RST from device, parse
+  error with hex dump, or io::Error detail via the source chain).
+- User-reported bugs above (permission persistence; "Associa" with null handle) — believed to be
+  downstream symptoms of the same `LockdownError`; re-test after the fix lands.
 - `getFileDescriptor()` public-in-stubs verified statically; runtime confirmation on the real
   device is part of M1 delivery.
 - `git push` to origin still blocked (no credentials/gh CLI) — commits remain local.
