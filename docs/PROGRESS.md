@@ -427,22 +427,52 @@ per-packet overhead; device ISN = 0.
   sidekick-usbmux). `cargo clippy --workspace --all-targets` 0 warnings.
 - `./gradlew testDebugUnitTest assembleDebug` — **VERIFIED** BUILD SUCCESSFUL; the APK carries
   the new `libsidekick_core.so` (arm64-v8a, ring-only crypto unchanged).
-- On-device pairing re-test: **PENDING** — the iPad was detached. Needs reconnect (UNLOCKED
-  first; a locked iPad answers `PasswordProtected` immediately).
-- `restore_session` (restart → stored record → `start_session`) remains **COMPILES-ONLY**: never
-  exercised on hardware because pairing has never succeeded yet; structurally sound once one
-  pairing succeeds (host_id/system_buid are persisted in the record).
+
+### On-device pairing round 2026-12-07 18:55 — SUCCESS (commits `96e14c0` `7a351d1` `d3fa597`)
+
+The canonical exchange **works on real hardware**. Live logcat (iPad `00008101-001325461493A01E`,
+unlocked, OTG):
+
+- `18:55:50.077` `pairing: waiting for the Trust tap (up to 60s)` — Pair sent on conn2 (sport 3).
+- `18:55:50–54` `trust dialog pending, resending in 1s` ×5 — exact pmcd resend cadence (~1.01 s),
+  same connection, no reopen (the old code had to reconnect).
+- `18:55:55.451` `device accepted the pairing` after the user tapped Trust (316 B reply).
+- `18:55:55.457` `pairing record stored` → on disk `files/pairing/<UDID>.plist`, **9729 B, mode
+  0600** (`-rw-------`, dir 0700) — verified via `run-as … ls -la`.
+- `18:55:55.458–55.585` TLS upgrade **in place** on the same conn2 (cert exchange 1161 B) →
+  `pairing complete`.
+- `18:55:55.587` `wifi sync enabled after pairing` (best-effort SetValue succeeded).
+
+**`restore_session` VERIFIED on hardware**: `am force-stop` + relaunch (new PID 12873) reopened the
+device **`paired=true`** from the stored record — StartSession + TLS handshake (1161 B) on the
+fresh connection, then GetValue DeviceName/ProductType/ProductVersion over TLS, `dispositivo
+pronto … paired=true`. The `Ok(false)` fix (`7a351d1`) is what makes this path work.
+
+**New bug found + fixed on-device (`d497df6`)**: the AMFI query (`revealDeveloperModeOption`,
+dev-mode status in `get_device_info`) failed with `SessionInactive` even when paired — the device
+rejects `StartService com.apple.mobile.amfi` on a plaintext connection (error type mapped at
+idevice lib.rs:937). `open_amfi` opened a fresh *untrusted* lockdown connection for the query.
+Fix: run `StartService` on the paired TLS `LockdownClient`; the AMFI data connection stays
+plaintext (correct over USB). Host: 22/22 tests, clippy 0. On-device re-test of AMFI: **PENDING**
+(phone disconnected before the re-test).
+
+**Verification status (post round 2)**:
+
+- On-device pairing: **VERIFIED** (accept + record 0600 + TLS in place + Wi-Fi sync).
+- `restore_session` across app restart: **VERIFIED** (`paired=true`, TLS restored).
+- AMFI fix (`d497df6`): **COMPILES-ONLY** on host (22/22, clippy 0); on-device re-test pending.
+- UI display of real name/model/iOS/UDID/storage: **PENDING** user confirmation (GetValue calls
+  succeed over TLS in the restart log; the on-screen values were not yet visually confirmed).
 
 ## Open issues
 
-- **M1 acceptance still not passed — pending on-device re-test of the pairing fix.** The earlier
-  `LockdownError` is resolved (the capture shows mux + lockdown fully working: GetValue
-  UniqueDeviceID/DevicePublicKey/WiFiAddress all succeed). The remaining blocker was
-  `InvalidPairRecord`, root-caused and fixed (`96e14c0` `7a351d1` `d3fa597`, host-verified).
-  Next on-device run must: reconnect the iPad via OTG **unlocked**, run pairing, tap Trust, and
-  check real name/model/UDID/storage + pairing survival across app restart.
-- User-reported bugs (permission persistence; "Associa" with null handle) — believed to be
-  downstream symptoms of the failed open/pairing; re-test after the pairing re-test passes.
+- **M1 acceptance nearly passed.** On-device pairing + restart-survival are VERIFIED. Remaining:
+  (a) visually confirm the app shows real name/model/iOS/UDID/storage (GetValue succeeds over TLS
+  in the restart log); (b) re-test the AMFI fix (`d497df6`) on-device — phone was disconnected.
+- AMFI `SessionInactive` root cause documented above; if the AMFI data connection itself ever
+  demands SSL over USB, `open_amfi` already returns `Unsupported` (honest, no fake success).
+- User-reported bugs (permission persistence; "Associa" with null handle) — re-test now that
+  pairing succeeds; believed to be downstream symptoms of the old failed pairing.
 - `getFileDescriptor()` public-in-stubs verified statically; runtime confirmation happened
   implicitly (the capture shows fd/claim/config=3 succeeding on the real device).
 - `git push` to origin still blocked (no credentials/gh CLI) — commits remain local.
