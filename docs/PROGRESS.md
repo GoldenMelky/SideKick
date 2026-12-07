@@ -463,6 +463,14 @@ pronto … paired=true`. The `Ok(false)` fix (`7a351d1`) is what makes this path
 On-device (19:26, PID 23914): zero AMFI errors, TLS handshake on AMFI port 52687 (1255 B), device
 closes the short-lived connection (RST, normal), developer-mode status read.
 
+**Honest labels (per `docs/SPEC.md`, M1 section):**
+
+- Dev Mode status read: **VERIFIED** — but only with Dev Mode ON (the test iPad had it enabled;
+  the status path with Dev Mode OFF was never run).
+- AMFI reveal (`revealDeveloperModeOption`): **COMPILES-ONLY** — never run with Dev Mode OFF.
+- Wi-Fi sync: **flag set only** — the `EnableWifiConnections` SetValue succeeds, but a real Wi-Fi
+  connection is NOT verified (that is M5 scope).
+
 **UI VERIFIED via `uiautomator dump`** — the app shows real, coherent values:
 
 - Name `iPad di Vicari` (DeviceName) · Model `iPad (10th generation) • iPad13,18` (ProductType) ·
@@ -474,9 +482,10 @@ closes the short-lived connection (RST, normal), developer-mode status read.
 
 **Verification status (FINAL, post round 3)**:
 
-- On-device pairing: **VERIFIED** (accept + record 0600 + TLS in place + Wi-Fi sync).
+- On-device pairing: **VERIFIED** (accept + record 0600 + TLS in place; Wi-Fi sync flag set only).
 - `restore_session` across app restart: **VERIFIED** (`paired=true`, TLS restored, ×3 runs).
-- AMFI fixes (`d497df6` + `8a4bd07`): **VERIFIED** on-device (dev-mode status read, no errors).
+- AMFI fixes (`d497df6` + `8a4bd07`): Dev Mode status read **VERIFIED** (only with Dev Mode ON);
+  AMFI reveal **COMPILES-ONLY** (never run with Dev Mode OFF).
 - UI real name/model/iOS/UDID/storage/ECID/serial: **VERIFIED** (uiautomator dump above).
 - **M1 acceptance: PASSED on real hardware.**
 
