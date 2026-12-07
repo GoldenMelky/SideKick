@@ -3,6 +3,7 @@ package com.example.core.real
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.hardware.usb.UsbConfiguration
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
@@ -73,22 +74,27 @@ object UsbBridge {
     }
 
     /**
-     * Opens [device] for usbmux: finds the Apple interface, claims it and
+     * Opens [device] for usbmux: finds the configuration that carries the
+     * Apple interface, switches the device to it, claims the interface and
      * returns a [Session]. Returns null when the device is not Apple, the
      * usbmux interface/endpoints are missing, or open/claim fails.
+     *
+     * Why the configuration switch: iOS devices expose the usbmux interface
+     * (class 0xFF/subclass 0xFE/protocol 2) only under a configuration named
+     * "PTP + Apple Mobile Device" (observed on iPadOS via `dumpsys usb`:
+     * config id=3), while the device attaches in plain "PTP" (id=1) where no
+     * usbmux interface exists — claiming without switching fails with
+     * EPERM/inactive-interface. `UsbDeviceConnection.setConfiguration` is
+     * public API since 21 (minSdk here is 24).
      *
      * Caller must have the USB permission (check UsbManager.hasPermission).
      */
     fun open(manager: UsbManager, device: UsbDevice): Session? {
         if (!isAppleDevice(device)) return null
 
-        val iface = findAppleInterface(device) ?: run {
-            Log.w(TAG, "${device.deviceName}: nessuna interfaccia usbmux (0xFF/0xFE/2)")
-            return null
-        }
-
-        val endpoints = findBulkEndpoints(iface) ?: run {
-            Log.w(TAG, "${device.deviceName}: interfaccia usbmux senza endpoint bulk")
+        // 1) Find the configuration carrying the usbmux interface.
+        val (config, configIface) = findUsbMuxConfiguration(device) ?: run {
+            Log.w(TAG, "${device.deviceName}: nessuna interfaccia usbmux (0xFF/0xFE/2) in nessuna configurazione")
             return null
         }
 
@@ -96,8 +102,28 @@ object UsbBridge {
             Log.w(TAG, "${device.deviceName}: openDevice fallita")
             return null
         }
+
+        // 2) Switch the device to that configuration. When the device is
+        //    already there (re-attach) the call may return false: harmless,
+        //    the claim below is the real test.
+        if (!connection.setConfiguration(config)) {
+            Log.w(TAG, "${device.deviceName}: setConfiguration(${config.id}) fallita (gia' attiva?)")
+        }
+
+        // 3) A configuration switch invalidates the cached descriptors:
+        //    re-fetch the device so we claim a UsbInterface from the *fresh*
+        //    descriptor set. Fall back to the pre-switch object.
+        val refreshed = manager.deviceList[device.deviceName]
+        val iface = refreshed?.let { findAppleInterface(it) } ?: configIface
+
+        val endpoints = findBulkEndpoints(iface) ?: run {
+            Log.w(TAG, "${device.deviceName}: interfaccia usbmux senza endpoint bulk")
+            connection.close()
+            return null
+        }
+
         if (!connection.claimInterface(iface, true)) {
-            Log.w(TAG, "${device.deviceName}: claimInterface fallita")
+            Log.w(TAG, "${device.deviceName}: claimInterface fallita (config ${config.id})")
             connection.close()
             return null
         }
@@ -116,7 +142,7 @@ object UsbBridge {
         val (epIn, epOut) = endpoints
         Log.i(
             TAG,
-            "aperto ${device.deviceName}: fd=$fd epIn=${epIn.address} epOut=${epOut.address} " +
+            "aperto ${device.deviceName}: fd=$fd config=${config.id} epIn=${epIn.address} epOut=${epOut.address} " +
                 "maxPkt=${epIn.maxPacketSize} serial=${device.serialNumber ?: "N/D"}"
         )
         return Session(
@@ -141,16 +167,32 @@ object UsbBridge {
             PendingIntent.FLAG_IMMUTABLE,
         )
 
+    /**
+     * Scans every configuration of [device] and returns the first
+     * (configuration, usbmux interface) pair found.
+     */
+    private fun findUsbMuxConfiguration(device: UsbDevice): Pair<UsbConfiguration, UsbInterface>? {
+        for (c in 0 until device.configurationCount) {
+            val config = device.getConfiguration(c)
+            for (i in 0 until config.interfaceCount) {
+                val iface = config.getInterface(i)
+                if (isUsbMuxInterface(iface)) return config to iface
+            }
+        }
+        return null
+    }
+
+    /** True for the Apple usbmux interface (class 0xFF, subclass 0xFE, protocol 2). */
+    private fun isUsbMuxInterface(iface: UsbInterface): Boolean =
+        iface.interfaceClass == IFACE_CLASS &&
+            iface.interfaceSubclass == IFACE_SUBCLASS &&
+            iface.interfaceProtocol == IFACE_PROTOCOL
+
     /** Finds the vendor-specific usbmux interface (class 0xFF, subclass 0xFE, protocol 2). */
     fun findAppleInterface(device: UsbDevice): UsbInterface? {
         for (i in 0 until device.interfaceCount) {
             val iface = device.getInterface(i)
-            if (iface.interfaceClass == IFACE_CLASS &&
-                iface.interfaceSubclass == IFACE_SUBCLASS &&
-                iface.interfaceProtocol == IFACE_PROTOCOL
-            ) {
-                return iface
-            }
+            if (isUsbMuxInterface(iface)) return iface
         }
         return null
     }
