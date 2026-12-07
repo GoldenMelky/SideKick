@@ -358,6 +358,12 @@ impl StreamParser {
         self.buf.len()
     }
 
+    /// First `n` buffered bytes (diagnostic hex dumps on parse errors).
+    pub fn peek(&self, n: usize) -> &[u8] {
+        let n = n.min(self.buf.len());
+        &self.buf[..n]
+    }
+
     /// Try to parse and consume exactly one packet. Returns `None` if not enough
     /// bytes are buffered yet (call again after more [`push`](Self::push)).
     ///

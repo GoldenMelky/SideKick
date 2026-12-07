@@ -47,6 +47,28 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// (`tx_win = 131072`, wire field `131072 >> 8 == 512`).
 pub(crate) const OUR_TCP_WINDOW: u32 = 131072;
 
+/// Human-readable mux protocol name (diagnostics only).
+fn proto_name(protocol: u32) -> &'static str {
+    match protocol {
+        proto::VERSION => "VERSION",
+        proto::CONTROL => "CONTROL",
+        proto::SETUP => "SETUP",
+        proto::RESULT => "RESULT",
+        proto::TCP => "TCP",
+        _ => "UNKNOWN",
+    }
+}
+
+/// First `n` bytes as hex (diagnostics on parse errors / unexpected packets).
+fn hex_head(bytes: &[u8], n: usize) -> String {
+    bytes
+        .iter()
+        .take(n)
+        .map(|b| format!("{b:02x}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Lifecycle of a single TCP-in-mux connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stage {
@@ -246,17 +268,36 @@ impl DeviceInner {
             MuxPacket::Version(_) => {
                 // VERSION responses only occur during the (synchronous) handshake;
                 // one here is unexpected — ignore.
+                log::warn!("mux: inatteso packet VERSION fuori handshake");
             }
             MuxPacket::Tcp {
                 header, payload, ..
-            } => self.dispatch_tcp(&header, &payload),
+            } => {
+                log::debug!(
+                    "mux RX TCP: sport={} dport={} flags={:02x} seq={} ack={} win={} payload={}",
+                    header.sport,
+                    header.dport,
+                    header.flags,
+                    header.seq,
+                    header.ack,
+                    header.window_bytes(),
+                    payload.len()
+                );
+                self.dispatch_tcp(&header, &payload);
+            }
             MuxPacket::Control { payload, .. } => {
                 // Device notifications (e.g. "device restarted"). Not needed for M1.
-                let _ = payload;
+                // Log the length only: payloads may carry device identifiers.
+                log::debug!("mux RX CONTROL: {} byte", payload.len());
             }
-            MuxPacket::Unknown { protocol, .. } => {
+            MuxPacket::Unknown { protocol, body, .. } => {
                 // Ignore unknown protocols rather than tearing down the stream.
-                let _ = protocol;
+                log::debug!(
+                    "mux RX protocollo sconosciuto {} ({protocol}, {} byte): {}",
+                    proto_name(protocol),
+                    body.len(),
+                    hex_head(&body, 16)
+                );
             }
         }
     }
@@ -277,6 +318,11 @@ impl DeviceInner {
             // No such connection: reply with an anonymous RST unless this already
             // is one (usbmuxd `send_anon_rst`).
             if !header.is_rst() {
+                log::debug!(
+                    "mux TCP in ingresso su sport sconosciuto {} (dport {}): RST anonimo",
+                    header.dport,
+                    header.sport
+                );
                 let _ = self.send_tcp(
                     our_sport,
                     device_port,
@@ -301,7 +347,15 @@ impl DeviceInner {
         let stage = *conn.stage.lock().unwrap_or_else(|e| e.into_inner());
         match stage {
             Stage::Connecting => {
-                if header.flags == (tcp_flags::SYN | tcp_flags::ACK) {
+                // Match SYN+ACK with masks, not exact equality: some firmware
+                // adds PSH to the SYN-ACK.
+                if header.is_syn() && header.is_ack() {
+                    log::debug!(
+                        "mux TCP SYN-ACK (sport {}): ISN={}, il nostro ACK atteso={}",
+                        header.sport,
+                        header.seq,
+                        header.seq.wrapping_add(1)
+                    );
                     // SYN-ACK. Our SYN consumed seq 0, so our data starts at 1 and
                     // the device's ACK field (== 1) acknowledges it. The device's
                     // ISN consumed its own seq 0, so the next byte we expect from
@@ -325,14 +379,31 @@ impl DeviceInner {
                     *s = Stage::Connected;
                     conn.stage_cv.notify_all();
                 } else if header.is_rst() {
+                    log::warn!(
+                        "mux TCP RST in fase di connect (sport {}): porta chiusa?",
+                        header.sport
+                    );
                     let mut s = conn.stage.lock().unwrap_or_else(|e| e.into_inner());
                     *s = Stage::Refused;
                     conn.stage_cv.notify_all();
+                } else {
+                    log::debug!(
+                        "mux TCP flags inattesi {:02x} in fase di connect (sport {}): ignorati",
+                        header.flags,
+                        header.sport
+                    );
                 }
                 // Any other flags while connecting: ignore.
             }
             Stage::Connected => {
                 if header.is_rst() || header.is_fin() {
+                    log::warn!(
+                        "mux TCP {} dal dispositivo (sport {}, seq {}, ack {}): connessione chiusa",
+                        if header.is_rst() { "RST" } else { "FIN" },
+                        header.sport,
+                        header.seq,
+                        header.ack
+                    );
                     conn.teardown();
                     self.remove_connection(conn.sport);
                     return;
@@ -359,6 +430,10 @@ impl DeviceInner {
             }
             Stage::Refused | Stage::Closed => {
                 // Already gone; drop the packet.
+                log::debug!(
+                    "mux TCP su connessione già chiusa (sport {}): packet scartato",
+                    header.dport
+                );
             }
         }
     }
@@ -366,6 +441,7 @@ impl DeviceInner {
     /// Mark the device dead and tear down every connection (wake readers and
     /// writers, unblock pending connects). Called by the read thread on exit.
     fn shutdown(&self) {
+        log::debug!("mux: shutdown (alive -> false)");
         self.alive.store(false, Ordering::Release);
         let mut conns = self.connections.lock().unwrap_or_else(|e| e.into_inner());
         for conn in conns.values() {
@@ -412,6 +488,12 @@ impl MuxDevice {
     pub fn open(fd: RawFd, endpoints: UsbEndpoints) -> std::io::Result<MuxDevice> {
         let io = FdBulkIo::new(fd, endpoints);
         let mut parser = StreamParser::new(); // starts in V1 framing
+        log::debug!(
+            "mux handshake: epIn={:#04x} epOut={:#04x} maxPkt={}",
+            endpoints.ep_in,
+            endpoints.ep_out,
+            endpoints.max_packet_size
+        );
 
         // 1. VERSION request (v1 framing, no seq fields).
         io.write_out(&encode_version_request(), HANDSHAKE_TIMEOUT_MS)?;
@@ -436,6 +518,11 @@ impl MuxDevice {
             }
             // else (other packet or need-more-bytes): loop.
         };
+        log::debug!(
+            "mux handshake: VERSION.major={} minor={}",
+            version.major,
+            version.minor
+        );
 
         // 3. Negotiate framing. Modern iOS replies major == 2; send SETUP to switch
         //    the whole session to v2 framing. Older firmware (major < 2) stays v1.
@@ -448,6 +535,7 @@ impl MuxDevice {
         } else {
             (Framing::V1, 0u16, 0xFFFFu16)
         };
+        log::debug!("mux handshake: framing negotiate -> {framing:?}");
 
         let inner = std::sync::Arc::new(DeviceInner {
             io,
@@ -507,6 +595,9 @@ impl MuxDevice {
         }
 
         // Wait for SYN-ACK / RST / teardown.
+        log::debug!(
+            "mux connect -> porta {dport}: SYN inviato (sport {sport}), attendo SYN-ACK"
+        );
         let deadline = Instant::now() + CONNECT_TIMEOUT;
         let mut guard = conn.stage.lock().unwrap_or_else(|e| e.into_inner());
         loop {
@@ -590,15 +681,27 @@ fn read_loop(inner: std::sync::Arc<DeviceInner>, mut parser: StreamParser) {
             Ok(0) => continue, // no data, not an error; loop and re-check alive
             Ok(n) => n,
             Err(ref e) if e.kind() == std::io::ErrorKind::TimedOut => continue,
-            Err(_) => break, // ENODEV / EPIPE / ESHUTDOWN / …: device went away
+            Err(ref e) => {
+                log::error!(
+                    "mux: read_in fallito ({} / {e:?}): il dispositivo è andato via",
+                    e.kind()
+                );
+                break; // ENODEV / EPIPE / ESHUTDOWN / …: device went away
+            }
         };
+        log::debug!("mux: read_in -> {n} byte");
         parser.push(&buf[..n]);
         loop {
             match parser.next_packet() {
                 Ok(Some(pkt)) => inner.dispatch(pkt),
                 Ok(None) => break, // need more bytes
-                Err(_) => {
+                Err(e) => {
                     // Malformed stream: treat as fatal, tear down.
+                    log::error!(
+                        "mux: parse fallito ({e}): {} in coda, primi byte: {}",
+                        parser.buffered(),
+                        hex_head(parser.peek(32), 32)
+                    );
                     fatal = true;
                     break;
                 }
@@ -608,5 +711,6 @@ fn read_loop(inner: std::sync::Arc<DeviceInner>, mut parser: StreamParser) {
             break;
         }
     }
+    log::debug!("mux: read_loop terminato");
     inner.shutdown();
 }

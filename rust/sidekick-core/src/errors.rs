@@ -51,6 +51,19 @@ impl std::fmt::Display for SidekickError {
 
 impl std::error::Error for SidekickError {}
 
+/// Logs an error and its full `source()` chain (the interesting payload of
+/// wrapper errors like `IdeviceError::Socket` lives in the source, not in
+/// `Display`). Never logs secrets: these are transport/lockdown errors only.
+fn log_error_chain(prefix: &str, e: &dyn std::error::Error) {
+    let mut msg = format!("{prefix}: {e}");
+    let mut src = e.source();
+    while let Some(s) = src {
+        msg.push_str(&format!(" |caused by: {s}"));
+        src = s.source();
+    }
+    log::warn!("{msg}");
+}
+
 /// Maps an `idevice` error to its FFI classification.
 pub fn map_idevice_error(e: IdeviceError) -> SidekickError {
     match e {
@@ -60,8 +73,8 @@ pub fn map_idevice_error(e: IdeviceError) -> SidekickError {
         // PairingDialogResponsePending is driven by our own retry loop in
         // `DeviceHandle::pair`; if it ever leaks here, surface it as pending.
         IdeviceError::PairingDialogResponsePending => SidekickError::TrustPending,
-        _ => {
-            log::warn!("lockdown/idevice error: {e}");
+        other => {
+            log_error_chain("lockdown/idevice error", &other);
             SidekickError::LockdownError
         }
     }
@@ -76,8 +89,8 @@ pub fn map_io_error(e: std::io::Error) -> SidekickError {
         | ErrorKind::ConnectionReset
         | ErrorKind::NotConnected
         | ErrorKind::BrokenPipe => SidekickError::UsbError,
-        _ => {
-            log::warn!("USB/IO error: {e}");
+        other => {
+            log_error_chain(&format!("USB/IO error (kind {other})"), &e);
             SidekickError::UsbError
         }
     }

@@ -6,6 +6,7 @@ description = "Userspace Apple usbmux multiplexer over a USB device fd (no usbmu
 
 [dependencies]
 libc = "0.2"
+log = "0.4"
 tokio = { version = "1", features = ["io-util"] }
 
 [dev-dependencies]

@@ -159,7 +159,9 @@ impl DeviceHandle {
 /// Connects a fresh lockdown client over the mux and reads the UDID
 /// (one of the few values lockdown serves before trust).
 async fn connect_lockdown(mux: &MuxDevice) -> Result<(LockdownClient, String), SidekickError> {
+    log::debug!("lockdown: connect mux -> porta {LOCKDOWN_PORT}");
     let conn = mux.connect(LOCKDOWN_PORT).map_err(map_io_error)?;
+    log::debug!("lockdown: connesso, prima GetValue(UniqueDeviceID)");
     let idevice = Idevice::new(Box::new(conn), "lockdown");
     let mut lockdown = LockdownClient::new(idevice);
 
@@ -174,6 +176,7 @@ async fn connect_lockdown(mux: &MuxDevice) -> Result<(LockdownClient, String), S
         log::error!("dispositivo senza UniqueDeviceID");
         return Err(SidekickError::LockdownError);
     }
+    log::debug!("lockdown: UDID letto ({} caratteri)", udid.len());
     Ok((lockdown, udid))
 }
 
