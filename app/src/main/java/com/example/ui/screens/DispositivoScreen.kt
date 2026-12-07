@@ -267,7 +267,14 @@ private fun ConnectedDeviceHeroCard(
     onCopyUdid: (String) -> Unit
 ) {
     val ext = LocalSideKickColors.current
-    val storageRatio = (device.usedStorageGb / device.totalStorageGb).coerceIn(0f, 1f)
+    // Bugfix: il core reale riporta storage 0/0 finché il dispositivo non è
+    // abbinato; 0/0 = NaN fa crashare LinearProgressIndicator
+    // (IllegalArgumentException: current must not be NaN).
+    val storageRatio = if (device.totalStorageGb > 0f) {
+        (device.usedStorageGb / device.totalStorageGb).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
 
     Card(
         shape = MaterialTheme.shapes.large,
