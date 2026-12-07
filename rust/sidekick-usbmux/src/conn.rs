@@ -152,12 +152,16 @@ impl AsyncWrite for MuxConnection {
             let n = this.sendable().min(data.len()).min(MAX_TCP_PAYLOAD);
             if n > 0 {
                 // Reserve the sequence range, then put it on the wire.
+                // Flags: ACK only — usbmuxd `device_client_process` sends data with
+                // plain `TH_ACK`, never PSH, and the device-side state machine is
+                // strict about flags (usbmuxd itself tears a connection down on any
+                // non-`TH_ACK` packet while connected).
                 let seq = this.conn.tcp_tx_seq.fetch_add(n as u32, Ordering::Relaxed);
                 let ack = this.conn.tcp_tx_ack.load(Ordering::Relaxed);
                 return match this.device.send_tcp(
                     this.conn.sport,
                     this.conn.dport,
-                    tcp_flags::PSH | tcp_flags::ACK,
+                    tcp_flags::ACK,
                     seq,
                     ack,
                     OUR_TCP_WINDOW,
@@ -196,15 +200,16 @@ impl AsyncWrite for MuxConnection {
         let this = &mut *self;
         if !this.shutdown_done {
             this.shutdown_done = true;
-            // Best-effort FIN, then tear down locally (EOF readers, wake writers,
-            // drop from the registry).
+            // Best-effort RST, then tear down locally (EOF readers, wake writers,
+            // drop from the registry). usbmuxd `connection_teardown` only ever
+            // sends RST on the wire — never FIN — so we mirror that.
             if !this.conn.closed.load(Ordering::Acquire) {
                 let seq = this.conn.tcp_tx_seq.load(Ordering::Relaxed);
                 let ack = this.conn.tcp_tx_ack.load(Ordering::Relaxed);
                 let _ = this.device.send_tcp(
                     this.conn.sport,
                     this.conn.dport,
-                    tcp_flags::FIN | tcp_flags::ACK,
+                    tcp_flags::RST,
                     seq,
                     ack,
                     OUR_TCP_WINDOW,

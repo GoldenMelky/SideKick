@@ -254,11 +254,14 @@ impl DeviceInner {
 
     /// Dispatch one parsed inbound packet. Runs on the read thread.
     fn dispatch(&self, pkt: MuxPacket) {
-        // Echo the device's rx_seq on our next outgoing packet (V2 fidelity).
+        // Echo the device's rx_seq on our next outgoing packet (V2 fidelity):
+        // usbmuxd `device_data_input` refreshes `dev->rx_seq` from *every* v2
+        // packet, before the protocol dispatch.
         let rx_seq = match pkt {
             MuxPacket::Tcp { rx_seq, .. } => rx_seq,
             MuxPacket::Control { rx_seq, .. } => rx_seq,
-            _ => None,
+            MuxPacket::Unknown { rx_seq, .. } => rx_seq,
+            MuxPacket::Version(_) => None,
         };
         if let Some(rx) = rx_seq {
             self.mux_rx_seq.store(rx, Ordering::Relaxed);
