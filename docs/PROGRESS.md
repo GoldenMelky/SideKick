@@ -300,6 +300,57 @@ not validate the v2 magic on ingress (host→device `0xFEEDFACE`, device→host 
 APK rebuilt (12:35) with both commits; installation + logcat capture pending — the test phone was
 offline at build time.
 
+### Verification round 2 (2026-12-07, offline analysis — no code change)
+
+Two remaining hypotheses were chased down against primary sources; both are now settled.
+
+**1. `USBDEVFS_BULK` timeout errno — read-loop suspicion RULED OUT.** The read thread treats any
+`read_in` error other than `ErrorKind::TimedOut` as fatal (device gone → `shutdown()` → EOF on
+every connection → `Socket(io::Error)` → `LockdownException`), so if the kernel returned anything
+other than `ETIMEDOUT` on a 250 ms idle timeout (e.g. `EAGAIN`), the first idle gap would kill the
+session — exactly the observed symptom. Verified in the actual kernel sources:
+
+- mainline `drivers/usb/core/devio.c`: `proc_bulk` → `do_proc_bulk` → `usbfs_start_wait_urb`
+  returns `-ETIMEDOUT` when `wait_for_completion_killable_timeout` expires and the URB was killed
+  (`status == -ENOENT`); `-EINTR` only on signal.
+- Android `android13-5.15`: same `usbfs_start_wait_urb` → `-ETIMEDOUT`.
+- Android `android12-5.10`: `do_proc_bulk` delegates to `usb_bulk_msg` → `message.c`
+  `usb_start_wait_urb` → `-ETIMEDOUT` on timeout (and clamps non-killable timeouts to
+  `USB_MAX_SYNCHRONOUS_TIMEOUT`, so 250 ms is honoured).
+
+Rust maps `ETIMEDOUT` → `ErrorKind::TimedOut` → `continue`. The read loop is correct as written.
+
+**2. Full usbmuxd `device.c` cross-check — implementation now faithful.** Line-by-line against
+master `src/device.c` (`send_tcp`, `send_tcp_ack`, `send_anon_rst`, `connection_teardown`,
+`device_tcp_input`, `device_client_process`):
+
+| Aspect | usbmuxd | us | Status |
+|---|---|---|---|
+| SYN | `tx_seq=0, tx_ack=0, win=131072` | same (`OUR_TCP_WINDOW=131072`) | ✓ |
+| SYN-ACK handling | `tx_seq++; tx_ack++`; final `TH_ACK` | same (ISN-generalised: `tx_ack = ISN+1`) | ✓ |
+| Data to device | `send_tcp(conn, TH_ACK, ...)` then `tx_seq += size` | `TH_ACK` only (fixed `67597ba`), `fetch_add` before send | ✓ |
+| Data from device | buffer + immediate `send_tcp_ack` | `push_inbound` + cumulative ACK (`seq+len`) | ✓ |
+| ACK numbers | usbmuxd's immediate ACKs actually carry a *stale* `tx_ack` (incremented only later, at client delivery) — proof the device does not validate ack numbers | ours are strictly more correct (`seq+len`) | ✓ |
+| Connected-state flags | device-side strictness mirrored: usbmuxd tears down on any non-`TH_ACK` | we send `TH_ACK` only | ✓ (fix `67597ba`) |
+| Teardown on wire | RST only, never FIN | RST only (fixed `67597ba`) | ✓ |
+| Unknown-sport packet | anon RST: `seq=0, ack=th_seq, win=0` | same | ✓ |
+| mux `rx_seq` echo | every v2 packet | every v2 packet (fixed `67597ba`) | ✓ |
+| tcphdr byte 12 | `th_off = sizeof/4 = 5` → wire `0x50` (doff high nibble, glibc/kernel layout) | `TCP_DATA_OFFSET_BYTE = 0x50` | ✓ |
+
+**3. Bug 1/2 root-cause chain CONFIRMED in Kotlin.** `openAndTrack` removes the entry whenever
+`openDevice` throws (and `UsbBridge.open` failure), so with the `LockdownError` the device
+vanishes from the UI after every attempt: startup enumeration (`hasPermission == true` →
+`openAndTrack` → fail → removed → empty list = bug 1), and the only entries left with
+`handle == null` are `trackPlaceholder` ones, whose "Associa dispositivo" prints the
+"Concedi il permesso USB…" message (bug 2). The Kotlin logic is internally consistent; both
+bugs should disappear once `openDevice` succeeds. No Kotlin change made — fix the root cause
+first, re-test, and only then decide whether a failed open deserves a visible error entry.
+
+**4. M1 gate re-checked**: `pair_flow` uses `tokio::time::timeout(PAIR_TIMEOUT = 60 s, ...)`
+around `client.pair(...)`, persists the record atomically (0600) before `start_session`, enables
+Wi-Fi sync best-effort, and on timeout replaces the half-used lockdown connection with a fresh
+untrusted one (returns `TrustPending`). Matches the gate spec.
+
 ## Open issues
 
 - **M1 acceptance still not passed**: on-device `LockdownError` on the first lockdown request.
