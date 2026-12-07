@@ -154,8 +154,12 @@ impl FdBulkIo {
             timeout: timeout_ms,
             data: ptr,
         };
-        // `ioctl` takes the request as a long; on aarch64/x86_64 that is u64.
-        let ret = unsafe { ioctl(self.fd, usbdevfs_bulk() as libc::c_ulong, &mut xfer) };
+        // The ioctl request type is platform-dependent: `c_ulong` on
+        // glibc/musl, `c_int` on Bionic (whose `ioctl` historically takes
+        // `int`). `libc::Ioctl` is the portable alias; the USBDEVFS_BULK
+        // number (0xC0185502) fits in 32 bits, so the `as` cast preserves
+        // the bit pattern on every target.
+        let ret = unsafe { ioctl(self.fd, usbdevfs_bulk() as libc::Ioctl, &mut xfer) };
         if ret < 0 {
             return Err(io::Error::last_os_error());
         }
