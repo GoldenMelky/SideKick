@@ -122,9 +122,11 @@ against an independent raw implementation, `@limrun/ui` `usbmux.ts`, WebUSB):
   absent — grep-verified). Raw `USBDEVFS` ioctls instead (NDK sysroot headers verified).
 - Mux implemented in a dedicated Rust crate `sidekick-usbmux` (no Android deps → host-side unit
   tests with framing fixtures); `sidekick-core` (cdylib) composes it with `idevice` + UniFFI.
-- `getFileDescriptor()` is `@hide` → Kotlin uses reflection (standard approach; method present in
-  AOSP since API 12 era). Public alternative `UsbDeviceConnection.bulkTransfer` exists but would
-  push I/O into Kotlin; fd + ioctls keeps the mux layer in Rust as required.
+- `getFileDescriptor()`: historically `@hide`, but **public in the current SDK stubs** —
+  `android-36/android.jar` declares `public int getFileDescriptor()` and `api-versions.xml` has no
+  `since` attribute (i.e. present since API 1). Kotlin calls `connection.fileDescriptor` directly,
+  **no reflection needed** (verified 2026-12-07 via javap + api-versions.xml). Runtime behaviour on
+  the real device still to be confirmed during M1 delivery.
 - Model friendly names: small static ProductType→name table, fallback = raw ProductType (real value).
 
 ### Rust workspace + Gradle build wiring (M1 step 2)
@@ -157,7 +159,76 @@ Gradle (`app/build.gradle.kts`), all before `preBuild` so plain `assembleDebug` 
 (JNA). Generated `sidekick.kt` exposes `coreVersion()`. Cross-compile of `ring`/`idevice`/`uniffi`
 for aarch64-linux-android succeeds. `Cargo.lock` committed for reproducibility.
 
+### M1 implementation — sidekick-core Rust (commit `a787f88`)
+
+**UDL mode with hand-written types (official `arithmetic` pattern).** UniFFI 0.33 scaffolding
+discards the placeholder types `include_scaffolding!` expects when the types are hand-written at
+the crate root — proven in a scratch crate (`/tmp/opencode/udlfull`: flat error enum + dictionary +
+interface + `Arc` return all compile) before touching the real crate. Gradle `--udl` wiring,
+`build.rs` and `sidekick-bindgen` stay untouched. The scaffolding placeholders are discarded by
+design, not a bug; a 0.32.2 downgrade does not help.
+
+What landed:
+
+- `errors.rs` — flat `SidekickError` (unit variants only: `UsbError, LockdownError, NotPaired,
+  TrustPending, TrustDenied, PasswordProtected, Timeout, Unsupported, Internal`). Rust classifies,
+  Kotlin owns the Italian user-facing strings; diagnostics go to logcat only, so secrets can never
+  leak through error payloads. Hand-written enum needs `#[derive(Debug)]` + `Display` +
+  `std::error::Error`; types re-exported at the crate root where `include_scaffolding!` runs.
+- `device.rs` — `DeviceInfo` (11 fields) + concrete `DeviceHandle` (returned as `Arc` from
+  `open_device`). Threading: one current-thread tokio runtime per device, every FFI method locks a
+  mutex then `block_on`s — single driver of the runtime at any time. `open_device` = mux handshake
+  + lockdown connect + UDID read (served pre-trust) + best-effort session restore from a stored
+  record (stale records are dropped so the next run re-pairs cleanly). `pair()` = 60 s Trust window,
+  record persisted atomically 0600, trusted session started, Wi-Fi sync enabled best-effort; on
+  timeout the half-finished lockdown connection is replaced with a fresh untrusted one.
+  `get_device_info()` degrades honestly when untrusted (identity/storage → sentinels), AMFI
+  developer-mode works without pairing.
+- `pairing.rs` — per-UDID records `<udid>.plist` in `filesDir/pairing`, atomic writes (tmp +
+  rename), 0600. Round-trip semantics understood from `idevice` source: it stores `host_private_key`
+  verbatim while `serialize()` PEM-wraps raw keys and the TLS path (`sni.rs`) requires PEM — real
+  `pair()` records carry PEM keys, so pair→save→load→session is symmetric (test covers it).
+- `model_names.rs` — ProductType→friendly-name table with raw-identifier fallback.
+- `uniffi.toml` — `java_8_compatible = true` (0.33 key): minSdk 24 forces the JNA object cleaner
+  instead of Java 9+ `Cleaner`.
+- Bionic quirk fixed in `sidekick-usbmux` (commit `cee78f3`): `libc::Ioctl` is `c_int` on Android,
+  `c_ulong` on glibc — always use the alias, never hardcode.
+
+**VERIFIED** — `cargo test --workspace` 17/17 green; `cargo clippy --workspace --all-targets`
+0 warnings; cargo-ndk arm64-v8a release build produces `libsidekick_core.so` = ELF 64-bit ARM
+aarch64 for Android 24 (NDK r30), ring-only crypto confirmed (0 aws-lc symbols; the single
+"aws-lc" string in the binary is a static rustls error message).
+
+**Fix `6be5e4b`** — UDL method `close` renamed to `shutdown`: uniffi 0.33 always makes generated
+interfaces `AutoCloseable` and emits its own `close()` (object destruction); two `close()`
+overrides → `CONFLICTING_OVERLOADS` in the Kotlin compiler. Safe because `MuxDevice::Drop` joins
+the read thread, so the GC path (free → Drop) stays sound if the explicit call is missed.
+
+### M1 implementation — Kotlin side (commit `e686c2e`)
+
+- `UsbBridge` — interface/endpoint discovery (class 0xFF / subclass 0xFE / protocol 2, bulk IN/OUT),
+  `claimInterface`, fd via `connection.fileDescriptor` (public, see decisions above). `Session`
+  keeps the `UsbDeviceConnection` alive; the caller must close it **after** the Rust handle is shut
+  down (closing the connection invalidates the fd).
+- `RealSideloadCore` — M1 slice of the frozen contract: `devices` flow, startup enumeration,
+  ATTACH/DETACH/PERMISSION broadcasts (`RECEIVER_NOT_EXPORTED` on API 33+; all three are protected
+  system broadcasts), USB permission dialog on attach, `pair()`, honest `DeviceInfo`→`Device`
+  mapping (`N/D` sentinels; `batteryPercent = -1`; `Device.id = udid`, provisional `usb-<id>`
+  before the UDID is known), `revealDeveloperMode`, `disconnectDevice` (session close, pairing
+  record kept, next attach restores), `resetPairingFiles`. Every other contract method is an
+  explicit STUB failing with `"Non ancora implementato"`; `install`/`refreshAll` emit a single
+  honest ERROR/FAILED event so the UI never waits forever. All FFI calls on `Dispatchers.IO`;
+  `SidekickException` variants map to Italian messages in one place. Note: `UsbManager` exposes no
+  constant for the permission broadcast — the action string is defined locally in `UsbBridge`.
+- `SideKickApplication` — `RealSideloadCore` by default, `FakeSideloadCore` with `-PuseFake=true`.
+
+**COMPILES-ONLY** — `compileDebugKotlin` clean (0 warnings); on-device behaviour pending M1
+delivery (real iPad on OTG).
+
 ## Open issues
 
-- `getFileDescriptor()` reflection must be validated on the real device during M1 delivery.
+- `getFileDescriptor()` public-in-stubs verified statically; runtime confirmation on the real
+  device is part of M1 delivery.
 - `git push` to origin still blocked (no credentials/gh CLI) — commits remain local.
+- `resetPairingFiles` deletes records on disk but open sessions keep their in-memory pairing until
+  the next attach (accepted for M1; documented in the report).
