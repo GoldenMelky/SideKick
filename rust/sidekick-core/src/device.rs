@@ -15,7 +15,9 @@ use idevice::services::amfi::AmfiClient;
 use idevice::services::lockdown::LockdownClient;
 use idevice::Idevice;
 use sidekick_usbmux::{MuxDevice, UsbEndpoints};
+use tokio::io::AsyncWriteExt;
 
+use crate::canonical_pair;
 use crate::errors::{map_idevice_error, map_io_error, SidekickError};
 use crate::model_names::friendly_name;
 
@@ -297,13 +299,19 @@ async fn amfi_reveal_developer_mode(mux: &MuxDevice) -> Result<(), SidekickError
         .map_err(map_idevice_error)
 }
 
-/// The pairing sequence: generate a host identity, send the lockdown `Pair`
-/// request and wait up to [`PAIR_TIMEOUT`] for the user to tap "Trust".
+/// The pairing sequence (canonical exchange in `canonical_pair.rs`):
+/// 1. read the device public key + WiFi MAC from lockdown (served pre-trust);
+/// 2. generate a fresh host identity and a correct certificate chain;
+/// 3. run the lockdown `Pair` request on a SECOND mux connection, waiting up
+///    to [`PAIR_TIMEOUT`] for the user to tap "Trust";
+/// 4. persist the record (atomic, 0600), start the TLS session on the same
+///    connection and enable Wi-Fi sync best-effort.
 ///
-/// On success the pairing record is persisted (atomic, 0600) and a trusted
-/// session is started; Wi-Fi sync is then enabled best-effort. On timeout the
-/// half-finished lockdown connection is replaced with a fresh untrusted one
-/// so later calls keep working.
+/// The exchange never touches the existing untrusted connection (conn1), so a
+/// timeout or denial leaves it usable and no reconnect is needed. The
+/// certificate chain is root CA + host/device leaves (the `idevice` crate
+/// sends RootCertificate == HostCertificate, which the device rejects with
+/// `InvalidPairRecord` — see `docs/PROGRESS.md`).
 async fn pair_flow(
     mux: &MuxDevice,
     lockdown: &mut Option<LockdownClient>,
@@ -311,85 +319,118 @@ async fn pair_flow(
     udid: &str,
     paired: &mut bool,
 ) -> Result<(), SidekickError> {
-    let host_id = uuid::Uuid::new_v4().to_string();
-    let system_buid = uuid::Uuid::new_v4().to_string();
+    // 1. Material the device serves before trust, over conn1.
+    let (device_public_key, wifi_mac) = {
+        let client = lockdown.as_mut().ok_or(SidekickError::NotPaired)?;
+        let device_public_key = client
+            .get_value(Some("DevicePublicKey"), None)
+            .await
+            .map_err(map_idevice_error)?
+            .as_data()
+            .ok_or_else(|| {
+                log::error!("lockdown: DevicePublicKey not served");
+                SidekickError::LockdownError
+            })?
+            .to_vec();
+        // Best effort: the record simply omits the MAC when unknown.
+        let wifi_mac = get_string(client, "WiFiAddress").await.unwrap_or_default();
+        (device_public_key, wifi_mac)
+    };
+
+    // 2. Fresh host identity + certificate chain. Uppercase UUIDs: the values
+    //    are persisted in the record and must match across restarts.
+    let host_id = uuid::Uuid::new_v4().to_string().to_uppercase();
+    let system_buid = uuid::Uuid::new_v4().to_string().to_uppercase();
+    let material = canonical_pair::generate_material(&device_public_key)?;
+    let request = canonical_pair::build_pair_request(
+        &material,
+        &host_id,
+        &system_buid,
+        &wifi_mac,
+        "SideKick",
+    );
+
+    // 3. The exchange runs on a second connection; conn1 stays intact.
+    let mut conn2 = mux.connect(LOCKDOWN_PORT).map_err(map_io_error)?;
 
     log::info!(
         "pairing: waiting for the Trust tap (up to {}s)",
         PAIR_TIMEOUT.as_secs()
     );
-
-    // `LockdownClient::pair` resends the *same* request while the dialog is
-    // pending (one Trust prompt, stable host identity); our deadline drops
-    // the future if the user never taps.
-    let pf = {
-        let client = lockdown
-            .as_mut()
-            .ok_or(SidekickError::NotPaired)?;
-        match tokio::time::timeout(
-            PAIR_TIMEOUT,
-            client.pair(host_id.as_str(), system_buid.as_str(), None),
-        )
-        .await
-        {
-            Ok(Ok(pf)) => pf,
-            Ok(Err(e)) => {
-                log::warn!("pairing failed: {e}");
-                return Err(map_idevice_error(e));
-            }
-            Err(_elapsed) => {
-                log::warn!("pairing timed out after {}s", PAIR_TIMEOUT.as_secs());
-                // The pair exchange was dropped mid-flight; replace the
-                // connection so later calls see a clean, untrusted session.
-                *lockdown = None;
-                match connect_lockdown(mux).await {
-                    Ok((lc, _)) => *lockdown = Some(lc),
-                    Err(e) => log::warn!("lockdown not re-established after timeout: {e}"),
-                }
-                return Err(SidekickError::TrustPending);
-            }
+    // Resend-on-pending and the 60 s deadline are both inside the exchange
+    // (canonical_pair::request_pair); there is deliberately no per-read
+    // timeout — the mux read blocks until data or a USB error.
+    let reply = match tokio::time::timeout(
+        PAIR_TIMEOUT,
+        canonical_pair::request_pair(&mut conn2, &request),
+    )
+    .await
+    {
+        Ok(Ok(reply)) => reply,
+        Ok(Err(e)) => {
+            // Denied / locked device / protocol error: RST conn2, keep conn1.
+            let _ = conn2.shutdown().await;
+            log::warn!("pairing failed: {e}");
+            return Err(e);
+        }
+        Err(_elapsed) => {
+            log::warn!("pairing timed out after {}s", PAIR_TIMEOUT.as_secs());
+            let _ = conn2.shutdown().await;
+            return Err(SidekickError::TrustPending);
         }
     };
 
-    // Persist the record (atomic, 0600) before starting the session so the
-    // pairing survives app restarts.
-    let record_udid = pf.udid.clone().unwrap_or_else(|| udid.to_string());
-    crate::pairing::save(pairing_dir, &record_udid, &pf).map_err(|e| {
+    // 4. Persist the record before the TLS session so the pairing survives
+    //    app restarts. The EscrowBag (when present) unlocks the device while
+    //    locked; it is part of the record.
+    let escrow_bag = reply
+        .get("EscrowBag")
+        .and_then(|v| v.as_data())
+        .map(|b| b.to_vec());
+    let pf = canonical_pair::build_pairing_file(
+        &material,
+        &host_id,
+        &system_buid,
+        &wifi_mac,
+        udid,
+        escrow_bag,
+    )?;
+    crate::pairing::save(pairing_dir, udid, &pf).map_err(|e| {
         log::error!("impossibile salvare il record di pairing: {e}");
         SidekickError::Internal
     })?;
 
-    // Start a trusted session with the freshly created record.
-    let client = lockdown.as_mut().ok_or(SidekickError::NotPaired)?;
-    match client.start_session(&pf).await {
-        Ok(true) => {
-            *paired = true;
-            log::info!("pairing complete for {record_udid}");
-        }
-        Ok(false) => {
-            *paired = false;
-            log::warn!("sessione non avviata dopo il pairing");
-            return Err(SidekickError::NotPaired);
-        }
+    // 5. TLS session over the SAME connection (conn2), upgraded in place.
+    //    Any `Ok` from start_session is success: the bool is the legacy flag
+    //    (iOS < 5), NOT a success indicator.
+    let idevice = Idevice::new(Box::new(conn2), "lockdown");
+    let mut trusted = LockdownClient::new(idevice);
+    let _legacy = match trusted.start_session(&pf).await {
+        Ok(legacy) => legacy,
         Err(e) => {
-            // Stale record: delete it so the next run re-pairs cleanly.
-            let _ = std::fs::remove_file(crate::pairing::record_path(pairing_dir, &record_udid));
+            // Record no longer usable: delete it so the next run re-pairs.
+            let _ = std::fs::remove_file(crate::pairing::record_path(pairing_dir, udid));
             *paired = false;
             return Err(map_idevice_error(e));
         }
-    }
+    };
+    *paired = true;
+    *lockdown = Some(trusted);
+    log::info!("pairing complete for {udid}");
 
-    // Wi-Fi sync best effort: a failure here must not fail the pairing.
-    match client
-        .set_value(
-            "EnableWifiConnections",
-            plist::Value::Boolean(true),
-            Some("com.apple.mobile.wireless_lockdown"),
-        )
-        .await
-    {
-        Ok(_) => log::info!("wifi sync enabled after pairing"),
-        Err(e) => log::warn!("could not enable wifi sync after pairing: {e}"),
+    // 6. Wi-Fi sync best effort: a failure here must not fail the pairing.
+    if let Some(client) = lockdown.as_mut() {
+        match client
+            .set_value(
+                "EnableWifiConnections",
+                plist::Value::Boolean(true),
+                Some("com.apple.mobile.wireless_lockdown"),
+            )
+            .await
+        {
+            Ok(_) => log::info!("wifi sync enabled after pairing"),
+            Err(e) => log::warn!("could not enable wifi sync after pairing: {e}"),
+        }
     }
 
     Ok(())
