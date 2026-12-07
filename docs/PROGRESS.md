@@ -448,31 +448,42 @@ device **`paired=true`** from the stored record — StartSession + TLS handshake
 fresh connection, then GetValue DeviceName/ProductType/ProductVersion over TLS, `dispositivo
 pronto … paired=true`. The `Ok(false)` fix (`7a351d1`) is what makes this path work.
 
-**New bug found + fixed on-device (`d497df6`)**: the AMFI query (`revealDeveloperModeOption`,
-dev-mode status in `get_device_info`) failed with `SessionInactive` even when paired — the device
-rejects `StartService com.apple.mobile.amfi` on a plaintext connection (error type mapped at
-idevice lib.rs:937). `open_amfi` opened a fresh *untrusted* lockdown connection for the query.
-Fix: run `StartService` on the paired TLS `LockdownClient`; the AMFI data connection stays
-plaintext (correct over USB). Host: 22/22 tests, clippy 0. On-device re-test of AMFI: **PENDING**
-(phone disconnected before the re-test).
+**AMFI bug — two parts, both fixed and VERIFIED on-device (`d497df6` + `8a4bd07`)**:
 
-**Verification status (post round 2)**:
+1. `d497df6`: the AMFI query failed with `SessionInactive` even when paired — the device rejects
+   `StartService com.apple.amfi.lockdown` on a plaintext connection (error type mapped at idevice
+   lib.rs:937). Fix: run `StartService` on the paired TLS `LockdownClient`.
+2. `8a4bd07`: with Developer Mode ON the device answers `EnableServiceSSL: true`, so the AMFI *data*
+   connection must be TLS-wrapped too. The old code returned `Unsupported` there — non-functional on
+   exactly the devices that have Developer Mode enabled. Fix: `open_amfi` upgrades the AMFI
+   connection in place with the pairing record (`Idevice::start_session`, the same mechanism as the
+   lockdown session and what the crate's `IdeviceService::connect` does; `legacy=false` since AMFI
+   is iOS 16+). No record → `NotPaired` (honest).
+
+On-device (19:26, PID 23914): zero AMFI errors, TLS handshake on AMFI port 52687 (1255 B), device
+closes the short-lived connection (RST, normal), developer-mode status read.
+
+**UI VERIFIED via `uiautomator dump`** — the app shows real, coherent values:
+
+- Name `iPad di Vicari` (DeviceName) · Model `iPad (10th generation) • iPad13,18` (ProductType) ·
+  OS `iPadOS 27.0.1` (ProductVersion) · UDID `00008101-001325461493A01E` · Storage
+  `30,1 GB usati su 64 GB` (disk_usage) · ECID `0x1325461493a01e` (UniqueChipID) · Serial
+  `JYC77Q39HM` · `Modalità Sviluppatore attiva` (AMFI dev-mode = true).
+- Honest sentinels for unavailable fields: `Architettura N/D`, `Batteria -1%` (never fabricated).
+- `Associato` (paired) after a full app restart → pairing survives restart.
+
+**Verification status (FINAL, post round 3)**:
 
 - On-device pairing: **VERIFIED** (accept + record 0600 + TLS in place + Wi-Fi sync).
-- `restore_session` across app restart: **VERIFIED** (`paired=true`, TLS restored).
-- AMFI fix (`d497df6`): **COMPILES-ONLY** on host (22/22, clippy 0); on-device re-test pending.
-- UI display of real name/model/iOS/UDID/storage: **PENDING** user confirmation (GetValue calls
-  succeed over TLS in the restart log; the on-screen values were not yet visually confirmed).
+- `restore_session` across app restart: **VERIFIED** (`paired=true`, TLS restored, ×3 runs).
+- AMFI fixes (`d497df6` + `8a4bd07`): **VERIFIED** on-device (dev-mode status read, no errors).
+- UI real name/model/iOS/UDID/storage/ECID/serial: **VERIFIED** (uiautomator dump above).
+- **M1 acceptance: PASSED on real hardware.**
 
 ## Open issues
 
-- **M1 acceptance nearly passed.** On-device pairing + restart-survival are VERIFIED. Remaining:
-  (a) visually confirm the app shows real name/model/iOS/UDID/storage (GetValue succeeds over TLS
-  in the restart log); (b) re-test the AMFI fix (`d497df6`) on-device — phone was disconnected.
-- AMFI `SessionInactive` root cause documented above; if the AMFI data connection itself ever
-  demands SSL over USB, `open_amfi` already returns `Unsupported` (honest, no fake success).
-- User-reported bugs (permission persistence; "Associa" with null handle) — re-test now that
-  pairing succeeds; believed to be downstream symptoms of the old failed pairing.
+- None blocking for M1. The earlier user-reported bugs (permission persistence; "Associa" with null
+  handle) are resolved by the working pairing — the device now associates and stays paired.
 - `getFileDescriptor()` public-in-stubs verified statically; runtime confirmation happened
   implicitly (the capture shows fd/claim/config=3 succeeding on the real device).
 - `git push` to origin still blocked (no credentials/gh CLI) — commits remain local.
