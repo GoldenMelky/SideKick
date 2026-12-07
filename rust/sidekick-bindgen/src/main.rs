@@ -50,8 +50,10 @@ fn main() {
 
     let options = GenerateOptions {
         languages: vec![TargetLanguage::Kotlin],
-        source: Utf8PathBuf::try_from(udl).expect("UDL path is not valid UTF-8"),
-        out_dir: Utf8PathBuf::try_from(out_dir).expect("out-dir path is not valid UTF-8"),
+        // String is valid UTF-8 by construction, so these conversions
+        // are infallible.
+        source: Utf8PathBuf::from(udl),
+        out_dir: Utf8PathBuf::from(out_dir),
         format,
         ..Default::default()
     };
