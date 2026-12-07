@@ -504,6 +504,7 @@ closes the short-lived connection (RST, normal), developer-mode status read.
   handle) are resolved by the working pairing — the device now associates and stays paired.
 - `getFileDescriptor()` public-in-stubs verified statically; runtime confirmation happened
   implicitly (the capture shows fd/claim/config=3 succeeding on the real device).
-- `git push` to origin still blocked (no credentials/gh CLI) — commits remain local.
+- `git push` to origin: previously blocked (no credentials); **works as of 2026-12-07** — verified
+  with a probe branch (created + deleted). Local commits are pushed at each milestone end.
 - `resetPairingFiles` deletes records on disk but open sessions keep their in-memory pairing until
   the next attach (accepted for M1; documented in the report).
