@@ -489,6 +489,15 @@ closes the short-lived connection (RST, normal), developer-mode status read.
 - UI real name/model/iOS/UDID/storage/ECID/serial: **VERIFIED** (uiautomator dump above).
 - **M1 acceptance: PASSED on real hardware.**
 
+### Post-M1 fixes (2026-12-07, per `docs/SPEC.md`)
+
+- **UI sentinels**: the Dispositivo screen now hides fields the core cannot report
+  (architecture `N/D`, battery `-1`, ECID/serial `N/D`, placeholder subtitle parts)
+  instead of showing them as data — the allowed minimal UI exception. The real
+  core still reports honest sentinels internally; only the rendering changed.
+  Status: **COMPILES-ONLY** until re-confirmed on device (expected: the detail
+  card shows only ECID + Serial for the test iPad, no Architecture/Battery rows).
+
 ## Open issues
 
 - None blocking for M1. The earlier user-reported bugs (permission persistence; "Associa" with null

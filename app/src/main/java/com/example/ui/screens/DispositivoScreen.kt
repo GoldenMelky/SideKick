@@ -322,8 +322,12 @@ private fun ConnectedDeviceHeroCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    // Sentinel values ("N/D") are never shown as data (SPEC):
+                    // only the real parts of the subtitle are rendered.
                     Text(
-                        text = "${device.model} • ${device.iosVersion}",
+                        text = listOf(device.model, device.iosVersion)
+                            .filterNot(::isSentinelText)
+                            .joinToString(" • "),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -609,14 +613,26 @@ private fun CollapsibleDeviceInfoCard(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    InfoDetailRow(stringResource(R.string.device_info_ecid), device.ecid, mono = true)
-                    InfoDetailRow(stringResource(R.string.device_info_serial), device.serialNumber, mono = true)
-                    InfoDetailRow(stringResource(R.string.device_info_arch), device.architecture)
-                    InfoDetailRow(
-                        stringResource(R.string.device_info_battery),
-                        stringResource(R.string.device_info_battery_value, device.batteryPercent)
-                    )
-                    InfoDetailRow(stringResource(R.string.device_info_address), device.lastAddress)
+                    // Sentinel values are never shown as data (SPEC): fields the
+                    // core cannot report are hidden instead of showing "N/D"/-1%.
+                    if (!isSentinelText(device.ecid)) {
+                        InfoDetailRow(stringResource(R.string.device_info_ecid), device.ecid, mono = true)
+                    }
+                    if (!isSentinelText(device.serialNumber)) {
+                        InfoDetailRow(stringResource(R.string.device_info_serial), device.serialNumber, mono = true)
+                    }
+                    if (!isSentinelText(device.architecture)) {
+                        InfoDetailRow(stringResource(R.string.device_info_arch), device.architecture)
+                    }
+                    if (device.batteryPercent >= 0) {
+                        InfoDetailRow(
+                            stringResource(R.string.device_info_battery),
+                            stringResource(R.string.device_info_battery_value, device.batteryPercent)
+                        )
+                    }
+                    if (!isSentinelText(device.lastAddress)) {
+                        InfoDetailRow(stringResource(R.string.device_info_address), device.lastAddress)
+                    }
                 }
             }
 
@@ -649,6 +665,14 @@ private fun CollapsibleDeviceInfoCard(
         }
     }
 }
+
+/**
+ * Sentinel detection (SPEC: sentinels must never be shown as data). The real
+ * core reports "N/D" / empty strings / battery -1 for fields a device does
+ * not expose; those fields are hidden rather than rendered as if they were
+ * real values.
+ */
+private fun isSentinelText(value: String): Boolean = value.isBlank() || value == "N/D"
 
 @Composable
 private fun InfoDetailRow(label: String, value: String, mono: Boolean = false) {
