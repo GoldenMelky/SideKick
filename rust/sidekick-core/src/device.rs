@@ -244,16 +244,23 @@ async fn read_disk_usage(lockdown: &mut LockdownClient) -> Option<(u64, u64)> {
 
 /// Opens a fresh AMFI client: asks lockdown for the service port, then
 /// connects to it over the mux. Returns `None` when the service does not
-/// exist (iOS < 16); fails with `Unsupported` when it demands TLS, which we
-/// do not serve over USB.
+/// exist (iOS < 16).
 ///
 /// The `StartService` query MUST run on a trusted (TLS) session: the device
 /// rejects it on a plaintext connection with `SessionInactive` (observed
 /// on-device). When a lockdown client is supplied we use it; otherwise we
 /// fall back to a fresh untrusted connection (best effort only).
+///
+/// Some devices (observed on iPadOS) additionally require TLS on the AMFI
+/// connection itself (`EnableServiceSSL: true`); we then upgrade in place
+/// with the pairing record — the same mechanism as the lockdown session and
+/// exactly what the crate's `IdeviceService::connect` does. AMFI only exists
+/// on iOS 16+, so `legacy` is always false there.
 async fn open_amfi(
     mux: &MuxDevice,
     paired: Option<&mut LockdownClient>,
+    pairing_dir: &Path,
+    udid: &str,
 ) -> Result<Option<AmfiClient>, SidekickError> {
     // 1. Ask lockdown where the AMFI service listens.
     let (port, ssl) = if let Some(client) = paired {
@@ -274,16 +281,23 @@ async fn open_amfi(
         log::warn!("AMFI service not available (port 0)");
         return Ok(None);
     }
-    if ssl {
-        // SSL would require pairing certificates; over USB AMFI is served
-        // in plaintext. Treat a TLS demand as unsupported.
-        log::warn!("AMFI service requested SSL over USB; unsupported");
-        return Err(SidekickError::Unsupported);
-    }
 
     // 2. Fresh mux connection to the AMFI port.
     let conn = mux.connect(port).map_err(map_io_error)?;
-    let idevice = Idevice::new(Box::new(conn), "amfi");
+    let mut idevice = Idevice::new(Box::new(conn), "amfi");
+
+    // 3. Upgrade to TLS in place when the service demands it.
+    if ssl {
+        let Some(pf) = crate::pairing::load(pairing_dir, udid) else {
+            log::warn!("AMFI service requires SSL but no pairing record found");
+            return Err(SidekickError::NotPaired);
+        };
+        idevice
+            .start_session(&pf, false)
+            .await
+            .map_err(map_idevice_error)?;
+    }
+
     Ok(Some(AmfiClient::new(idevice)))
 }
 
@@ -294,8 +308,10 @@ async fn open_amfi(
 async fn amfi_developer_mode_status(
     mux: &MuxDevice,
     paired: Option<&mut LockdownClient>,
+    pairing_dir: &Path,
+    udid: &str,
 ) -> Result<Option<bool>, SidekickError> {
-    let Some(mut amfi) = open_amfi(mux, paired).await? else {
+    let Some(mut amfi) = open_amfi(mux, paired, pairing_dir, udid).await? else {
         return Ok(None);
     };
     let status = amfi
@@ -309,8 +325,10 @@ async fn amfi_developer_mode_status(
 async fn amfi_reveal_developer_mode(
     mux: &MuxDevice,
     paired: Option<&mut LockdownClient>,
+    pairing_dir: &Path,
+    udid: &str,
 ) -> Result<(), SidekickError> {
-    let Some(mut amfi) = open_amfi(mux, paired).await? else {
+    let Some(mut amfi) = open_amfi(mux, paired, pairing_dir, udid).await? else {
         return Err(SidekickError::Unsupported);
     };
     amfi.reveal_developer_mode_option_in_ui()
@@ -468,6 +486,7 @@ impl DeviceHandle {
             lockdown,
             udid,
             usb_serial,
+            pairing_dir,
             paired,
             rt,
             ..
@@ -480,7 +499,9 @@ impl DeviceHandle {
             // Developer mode via AMFI (best effort). The StartService query
             // needs the trusted session; unpaired the device answers
             // SessionInactive and we simply report false.
-            let dev_mode = match amfi_developer_mode_status(mux, Some(&mut *client)).await {
+            let dev_mode = match amfi_developer_mode_status(mux, Some(&mut *client), pairing_dir, udid)
+                .await
+            {
                 Ok(v) => v.unwrap_or(false),
                 Err(e) => {
                     log::debug!("AMFI status unavailable: {e}");
@@ -612,9 +633,19 @@ impl DeviceHandle {
             return Err(SidekickError::UsbError);
         }
         let State {
-            mux, lockdown, rt, ..
+            mux,
+            lockdown,
+            udid,
+            pairing_dir,
+            rt,
+            ..
         } = &mut *guard;
-        rt.block_on(amfi_reveal_developer_mode(mux, lockdown.as_mut()))
+        rt.block_on(amfi_reveal_developer_mode(
+            mux,
+            lockdown.as_mut(),
+            pairing_dir,
+            udid,
+        ))
     }
 
     /// Enables/disables Wi-Fi sync (requires pairing).
