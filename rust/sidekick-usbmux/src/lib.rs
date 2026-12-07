@@ -5,8 +5,24 @@
 //! obtained from Android's `UsbDeviceConnection`. No usbmuxd daemon involved.
 //!
 //! The protocol facts implemented here were verified against the usbmuxd C
-//! source (host side, `src/device.c` + `src/usb.c`) and cross-checked against
-//! an independent raw implementation; see `docs/PROGRESS.md` (M1 research).
+//! source (host side, `src/device.c` + `src/usb.c`) and the Linux kernel's
+//! `drivers/usb/core/devio.c`; see `docs/PROGRESS.md` (M1 research).
 //!
-//! Implementation lands in the next commit; this stub keeps the workspace
-//! build green.
+//! # Layout
+//!
+//! - [`framing`] — pure wire encoding/decoding + a stream parser (host-testable).
+//! - [`io`] — `USBDEVFS_BULK` ioctl wrapper over a device fd.
+//! - [`device`] — [`MuxDevice`]: VERSION/SETUP handshake, background read loop,
+//!   connection registry, `connect(port)`.
+//! - [`conn`] — [`MuxConnection`]: a single TCP-in-mux stream implementing
+//!   `tokio::io::AsyncRead + AsyncWrite` (what `idevice::Idevice` consumes).
+
+pub mod conn;
+pub mod device;
+pub mod framing;
+pub mod io;
+
+pub use conn::MuxConnection;
+pub use device::MuxDevice;
+pub use framing::{Framing, StreamParser, MuxPacket};
+pub use io::{FdBulkIo, UsbEndpoints};
