@@ -14,6 +14,19 @@ uniffi = { version = "0.33", features = ["build"] }
 uniffi = "0.33"
 sidekick-usbmux = { path = "../sidekick-usbmux" }
 idevice = { version = "0.1.68", default-features = false, features = ["ring", "pair", "amfi"] }
+# Apple auth (M2): SRP/GrandSlam login, anisette, developer APIs. Uses the
+# VENDORED + PATCHED copy via [patch.crates-io] in the workspace manifest
+# (Android cannot add extra root certs on top of the platform verifier).
+# `install` is required: isideload's lib.rs imports idevice unconditionally
+# and `install` is the feature that enables it (its extra idevice features —
+# afc, installation_proxy, remote_pairing, rsd — unify with ours and are
+# needed by M4 anyway). `keyring-storage` stays off (no DBus on Android).
+isideload = { version = "0.5.2", default-features = false, features = ["install", "tokio-mt"] }
+# Crypto provider for the rustls-based reqwest clients inside isideload
+# (built with `rustls-no-provider`): without an installed default provider
+# every reqwest::Client::builder().build() panics. Unifies with isideload's
+# own rustls (ring/std/tls12).
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "io-util", "time"] }
 libc = "0.2"
 # Same semver range as idevice's `plist` dep so cargo unifies to one version
@@ -32,6 +45,15 @@ rustls-pki-types = "1"
 
 [target.'cfg(target_os = "android")'.dependencies]
 android_logger = "0.15"
+# Android TLS bootstrap: reqwest (rustls-no-provider) delegates chain
+# verification to the Android system trust store through this crate, which
+# must be initialized from JNI before the first handshake (see
+# src/apple_auth/tls_bootstrap.rs). Unifies with the version reqwest pulls
+# in (>=0.6, <0.8).
+rustls-platform-verifier = "0.7"
+# Safe JNI wrappers for the platform-verifier init export. rpv 0.7 depends
+# on the same version on Android.
+jni = "0.22"
 
 [dev-dependencies]
 # Same version idevice resolves to (unified by cargo); used only to build

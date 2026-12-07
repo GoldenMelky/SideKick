@@ -1,6 +1,16 @@
 [workspace]
 resolver = "2"
 members = ["sidekick-usbmux", "sidekick-core", "sidekick-bindgen"]
+# Vendored + patched isideload (see vendor/isideload/Cargo.toml and
+# docs/PROGRESS.md): kept out of the workspace member set, wired in via
+# [patch.crates-io] below.
+exclude = ["vendor/isideload"]
+
+# GrandSlam login builds its reqwest client with an extra root certificate,
+# which reqwest 0.13 rejects on Android when using the rustls platform
+# verifier. Use the patched vendored copy instead of crates.io.
+[patch.crates-io]
+isideload = { path = "vendor/isideload" }
 
 [workspace.package]
 version = "0.1.0"
