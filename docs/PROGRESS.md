@@ -508,3 +508,6 @@ closes the short-lived connection (RST, normal), developer-mode status read.
   with a probe branch (created + deleted). Local commits are pushed at each milestone end.
 - `resetPairingFiles` deletes records on disk but open sessions keep their in-memory pairing until
   the next attach (accepted for M1; documented in the report).
+- idevice certificate-chain bug (RootCertificate == HostCertificate) + the `canonical_pair.rs`
+  fix: documented in the "Pairing root cause" section above; upstream issue DRAFTED (not opened)
+  in `docs/upstream-issue-idevice.md`, awaiting the user's go-ahead.
