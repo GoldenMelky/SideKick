@@ -235,8 +235,8 @@ delivery (real iPad on OTG).
 - Hardware acceptance (iPad on OTG: real name/model/iOS/UDID/storage, Trust pairing, pairing
   survival across app restart) **not observable at delivery time** — `dumpsys usb` showed
   `kernel_state=DISCONNECTED`, no iPad attached. Left to the user; checklist in the report.
-- `git push -u origin feat/real-core` still blocked (no credentials); 9 local commits on
-  `feat/real-core` (tip `db7c34e`).
+- `git push -u origin feat/real-core` still blocked (no credentials); all commits on
+  `feat/real-core` remain local (11 ahead of `origin/main` at delivery time).
 
 ## Open issues
 
