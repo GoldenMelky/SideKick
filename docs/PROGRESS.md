@@ -349,18 +349,102 @@ first, re-test, and only then decide whether a failed open deserves a visible er
 **4. M1 gate re-checked**: `pair_flow` uses `tokio::time::timeout(PAIR_TIMEOUT = 60 s, ...)`
 around `client.pair(...)`, persists the record atomically (0600) before `start_session`, enables
 Wi-Fi sync best-effort, and on timeout replaces the half-used lockdown connection with a fresh
-untrusted one (returns `TrustPending`). Matches the gate spec.
+untrusted one (returns `TrustPending`). Matches the gate spec. *(Superseded by the canonical
+exchange below: the timeout path no longer needs a reconnect.)*
+
+### Pairing root cause + canonical exchange fix (2026-12-07, commits `96e14c0` `7a351d1` `d3fa597`)
+
+**On-device capture** (`/tmp/opencode/sidekick-pair-20261207.log`, 115 lines, run after the
+`67597ba` wire-fidelity fix): lockdown works end-to-end — mux handshake, GetValue
+`UniqueDeviceID`/`DevicePublicKey`/`WiFiAddress` all succeed. The pairing attempt reached the
+device:
+
+- attempt 1 (iPad **locked**): `PasswordProtected` in 0.4 s — correct behavior, pairing needs an
+  unlocked device.
+- attempt 2 (unlocked): 4 identical `Pair` sends (8194 B each, ~1.01 s apart, **same** dport
+  connection, no reopen) → `PairingDialogResponsePending` (296 B) ×3, then `InvalidPairRecord`
+  (285 B). The record was never persisted.
+
+**Root cause 1 — broken certificate chain (in the `idevice` crate).** Source reading of
+`idevice-0.1.68/src/ca.rs` (`generate_certificates`): BOTH certificates are built with
+`Profile::Root` and `host_cert = dump_cert(&ca_cert)` — i.e. **RootCertificate ==
+HostCertificate (the CA cert itself)**, one RSA key only. The device validates the host
+certificate as a leaf signed by the root key → chain validation fails → `InvalidPairRecord`.
+Extra keys in the sent record are tolerated by the device (pmcd sends RootPrivateKey +
+WiFiMACAddress and works) — only the broken chain is fatal.
+
+**Root cause 2 — `start_session` `Ok(false)` misread as failure.** `LockdownClient::start_session`
+returns `Ok(legacy)` where `legacy` = ProductVersion major < 5 (lockdown.rs:243–295, lib.rs:651):
+on modern iPadOS a successful TLS session returns `Ok(false)`. Both `pair_flow` and
+`restore_session` treated `Ok(false)` as failure and deleted the record — this would have broken
+"pairing survives app restart" even after fixing root cause 1.
+
+**Fix — canonical pair exchange, no vendoring.** New module `sidekick-core/src/canonical_pair.rs`
+implements the exchange ourselves (the crate's `send_plist`/`read_plist` are private and its poll
+loop cannot be driven externally):
+
+- `generate_material`: two separate RSA-2048 keys (root CA + host); root self-signed
+  `Profile::Root`; host/device leaves `Profile::Leaf { issuer: empty, enable_key_encipherment }`
+  signed by the **root key**; empty DN, serial 1, SHA-256, validity now−60 s..+10 y — mirrors
+  `pmcd_ca.py`/libimobiledevice, both proven on real hardware. The builder auto-converts
+  GeneralizedTime to UTCTime per RFC 5280.
+- `build_pair_request`: canonical record with ONLY public material (three PEM certs, `HostID`,
+  `SystemBUID`, `WiFiMACAddress` when known). Private keys are never transmitted (local 0600
+  record only); `DevicePublicKey` is omitted (neither proven client sends it). Envelope
+  `{Label, Request:"Pair", ProtocolVersion:"2" (string), PairRecord, PairingOptions}`.
+- `classify_pair_reply` + `request_pair`: exact error strings from `from_device_error_type`
+  (lib.rs:928–940); resend-poll semantics verified against pmcd `_request_pair`: send once →
+  block for the reply → resend the SAME request on the SAME connection ONLY while
+  `PairingDialogResponsePending` (1 s sleep). Never reopen between retries — reopening breaks
+  pairing. No per-read timeout; the whole exchange sits under the 60 s `PAIR_TIMEOUT`.
+- Raw plist framing implemented by us: `Value::to_writer_xml` → u32 BE length + payload;
+  recv = 4-byte length + `read_exact` + `plist::from_bytes` (auto-detect) with a 1 MiB sanity cap.
+- `build_pairing_file`: direct struct construction — certs via `CertificateDer::from_pem_slice`,
+  keys as PKCS#8 PEM (**required**: sni.rs parses `host_private_key` with
+  `PrivateKeyDer::from_pem_slice`). `serialize()`/`from_bytes()` round trip verified with real
+  material (certs: DER → PEM-on-disk → DER; PEM keys pass through verbatim).
+
+`pair_flow` (`d3fa597`) rewired: read `DevicePublicKey` (required) + `WiFiAddress` (best effort)
+on the existing conn1 → generate material + uppercase UUIDs (persisted, so StartSession values
+match across restarts) → **second** `MuxConnection` for the exchange (concurrent connections are
+supported: the mux read thread demultiplexes inbound packets to per-connection queues) → on
+success wrap the SAME conn2 in `LockdownClient` → `start_session` (TLS upgrade in place,
+`Ok(_legacy)` = success) → replace `State.lockdown` → Wi-Fi sync best-effort. The untrusted
+conn1 is never touched, so a timeout/denial leaves it usable — no reconnect needed. Non-successful
+terminations call `AsyncWriteExt::shutdown` (best-effort RST, mirroring usbmuxd teardown) instead
+of dropping silently. `restore_session` got the same `Ok(_legacy)` fix (`7a351d1`).
+
+**Wire facts confirmed from the capture**: big-endian; `Pair` request 8194 B; Pending response
+296 B; `InvalidPairRecord` 285 B; the 4-byte RX segment is the u32 length prefix; mux adds 36 B
+per-packet overhead; device ISN = 0.
+
+**Verification status**:
+
+- Host: `cargo test --workspace` 22/22 green (10 sidekick-core incl. 5 new: chain signatures
+  verified with RSA-PKCS1v15-SHA256 over the TBS DER — root self-signed, leaves signed by the
+  root key; envelope canonicality — no private keys / no DevicePublicKey in the sent record;
+  error classification; PairingFile round trip with real material; plist framing; 12
+  sidekick-usbmux). `cargo clippy --workspace --all-targets` 0 warnings.
+- `./gradlew testDebugUnitTest assembleDebug` — **VERIFIED** BUILD SUCCESSFUL; the APK carries
+  the new `libsidekick_core.so` (arm64-v8a, ring-only crypto unchanged).
+- On-device pairing re-test: **PENDING** — the iPad was detached. Needs reconnect (UNLOCKED
+  first; a locked iPad answers `PasswordProtected` immediately).
+- `restore_session` (restart → stored record → `start_session`) remains **COMPILES-ONLY**: never
+  exercised on hardware because pairing has never succeeded yet; structurally sound once one
+  pairing succeeds (host_id/system_buid are persisted in the record).
 
 ## Open issues
 
-- **M1 acceptance still not passed**: on-device `LockdownError` on the first lockdown request.
-  Two candidate outcomes pending the next on-device run with build 12:35: either the `PSH|ACK`
-  fix resolves it, or the new diagnostics pinpoint the exact failure (RST from device, parse
-  error with hex dump, or io::Error detail via the source chain).
-- User-reported bugs above (permission persistence; "Associa" with null handle) — believed to be
-  downstream symptoms of the same `LockdownError`; re-test after the fix lands.
-- `getFileDescriptor()` public-in-stubs verified statically; runtime confirmation on the real
-  device is part of M1 delivery.
+- **M1 acceptance still not passed — pending on-device re-test of the pairing fix.** The earlier
+  `LockdownError` is resolved (the capture shows mux + lockdown fully working: GetValue
+  UniqueDeviceID/DevicePublicKey/WiFiAddress all succeed). The remaining blocker was
+  `InvalidPairRecord`, root-caused and fixed (`96e14c0` `7a351d1` `d3fa597`, host-verified).
+  Next on-device run must: reconnect the iPad via OTG **unlocked**, run pairing, tap Trust, and
+  check real name/model/UDID/storage + pairing survival across app restart.
+- User-reported bugs (permission persistence; "Associa" with null handle) — believed to be
+  downstream symptoms of the failed open/pairing; re-test after the pairing re-test passes.
+- `getFileDescriptor()` public-in-stubs verified statically; runtime confirmation happened
+  implicitly (the capture shows fd/claim/config=3 succeeding on the real device).
 - `git push` to origin still blocked (no credentials/gh CLI) — commits remain local.
 - `resetPairingFiles` deletes records on disk but open sessions keep their in-memory pairing until
   the next attach (accepted for M1; documented in the report).
