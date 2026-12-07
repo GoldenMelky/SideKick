@@ -1140,11 +1140,15 @@ dependencies = [
  "libc",
  "log",
  "plist",
+ "rsa",
  "rustls",
+ "rustls-pki-types",
+ "sha2",
  "sidekick-usbmux",
  "tokio",
  "uniffi",
  "uuid",
+ "x509-cert",
 ]
 
 [[package]]

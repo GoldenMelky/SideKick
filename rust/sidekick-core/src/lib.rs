@@ -6,6 +6,7 @@
 
 uniffi::include_scaffolding!("sidekick");
 
+mod canonical_pair;
 mod device;
 mod errors;
 mod model_names;

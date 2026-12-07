@@ -21,6 +21,14 @@ libc = "0.2"
 plist = "1.8"
 uuid = { version = "1", features = ["v4"] }
 log = "0.4"
+# Canonical pair exchange (canonical_pair.rs): RSA key/cert generation.
+# Same specs as idevice's own `pair` feature deps, so cargo unifies to one
+# version of each crate.
+rsa = { version = "0.9", features = ["sha2"] }
+sha2 = { version = "0.10", features = ["oid"] }
+x509-cert = { version = "0.2", default-features = false, features = ["builder", "pem"] }
+# CertificateDer for PairingFile assembly (re-exported by rustls::pki_types).
+rustls-pki-types = "1"
 
 [target.'cfg(target_os = "android")'.dependencies]
 android_logger = "0.15"
