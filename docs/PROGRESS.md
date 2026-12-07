@@ -225,6 +225,19 @@ the read thread, so the GC path (free → Drop) stays sound if the explicit call
 **COMPILES-ONLY** — `compileDebugKotlin` clean (0 warnings); on-device behaviour pending M1
 delivery (real iPad on OTG).
 
+### M1 delivery (2026-12-07)
+
+- `./gradlew testDebugUnitTest assembleDebug` — **VERIFIED** BUILD SUCCESSFUL, unit tests pass.
+- Installed on the Wi-Fi device (`192.168.188.65:5555`), launched: **VERIFIED** — process alive,
+  0 `FATAL EXCEPTION` in logcat.
+- Native core loaded on the real device: logcat `SideKickCore: sidekick-core versione: 0.1.0` —
+  **VERIFIED** JNA + UniFFI + `libsidekick_core.so` pipeline end-to-end on arm64 Android.
+- Hardware acceptance (iPad on OTG: real name/model/iOS/UDID/storage, Trust pairing, pairing
+  survival across app restart) **not observable at delivery time** — `dumpsys usb` showed
+  `kernel_state=DISCONNECTED`, no iPad attached. Left to the user; checklist in the report.
+- `git push -u origin feat/real-core` still blocked (no credentials); 9 local commits on
+  `feat/real-core` (tip `db7c34e`).
+
 ## Open issues
 
 - `getFileDescriptor()` public-in-stubs verified statically; runtime confirmation on the real
