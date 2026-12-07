@@ -246,9 +246,22 @@ async fn read_disk_usage(lockdown: &mut LockdownClient) -> Option<(u64, u64)> {
 /// connects to it over the mux. Returns `None` when the service does not
 /// exist (iOS < 16); fails with `Unsupported` when it demands TLS, which we
 /// do not serve over USB.
-async fn open_amfi(mux: &MuxDevice) -> Result<Option<AmfiClient>, SidekickError> {
+///
+/// The `StartService` query MUST run on a trusted (TLS) session: the device
+/// rejects it on a plaintext connection with `SessionInactive` (observed
+/// on-device). When a lockdown client is supplied we use it; otherwise we
+/// fall back to a fresh untrusted connection (best effort only).
+async fn open_amfi(
+    mux: &MuxDevice,
+    paired: Option<&mut LockdownClient>,
+) -> Result<Option<AmfiClient>, SidekickError> {
     // 1. Ask lockdown where the AMFI service listens.
-    let (port, ssl) = {
+    let (port, ssl) = if let Some(client) = paired {
+        client
+            .start_service(AMFI_SERVICE)
+            .await
+            .map_err(map_idevice_error)?
+    } else {
         let conn = mux.connect(LOCKDOWN_PORT).map_err(map_io_error)?;
         let idevice = Idevice::new(Box::new(conn), "lockdown-query");
         let mut lockdown = LockdownClient::new(idevice);
@@ -278,8 +291,11 @@ async fn open_amfi(mux: &MuxDevice) -> Result<Option<AmfiClient>, SidekickError>
 ///
 /// `Ok(None)` when the service is unavailable (iOS < 16): Developer Mode
 /// info is best effort by design and never fails the caller's flow.
-async fn amfi_developer_mode_status(mux: &MuxDevice) -> Result<Option<bool>, SidekickError> {
-    let Some(mut amfi) = open_amfi(mux).await? else {
+async fn amfi_developer_mode_status(
+    mux: &MuxDevice,
+    paired: Option<&mut LockdownClient>,
+) -> Result<Option<bool>, SidekickError> {
+    let Some(mut amfi) = open_amfi(mux, paired).await? else {
         return Ok(None);
     };
     let status = amfi
@@ -290,8 +306,11 @@ async fn amfi_developer_mode_status(mux: &MuxDevice) -> Result<Option<bool>, Sid
 }
 
 /// Shows the "Developer Mode" settings option via AMFI action 0 (iOS 16+/18+).
-async fn amfi_reveal_developer_mode(mux: &MuxDevice) -> Result<(), SidekickError> {
-    let Some(mut amfi) = open_amfi(mux).await? else {
+async fn amfi_reveal_developer_mode(
+    mux: &MuxDevice,
+    paired: Option<&mut LockdownClient>,
+) -> Result<(), SidekickError> {
+    let Some(mut amfi) = open_amfi(mux, paired).await? else {
         return Err(SidekickError::Unsupported);
     };
     amfi.reveal_developer_mode_option_in_ui()
@@ -458,8 +477,10 @@ impl DeviceHandle {
 
             let is_paired = *paired;
 
-            // Developer mode via AMFI (best effort; needs no pairing).
-            let dev_mode = match amfi_developer_mode_status(mux).await {
+            // Developer mode via AMFI (best effort). The StartService query
+            // needs the trusted session; unpaired the device answers
+            // SessionInactive and we simply report false.
+            let dev_mode = match amfi_developer_mode_status(mux, Some(&mut *client)).await {
                 Ok(v) => v.unwrap_or(false),
                 Err(e) => {
                     log::debug!("AMFI status unavailable: {e}");
@@ -590,8 +611,10 @@ impl DeviceHandle {
         if guard.closed {
             return Err(SidekickError::UsbError);
         }
-        let State { mux, rt, .. } = &mut *guard;
-        rt.block_on(amfi_reveal_developer_mode(mux))
+        let State {
+            mux, lockdown, rt, ..
+        } = &mut *guard;
+        rt.block_on(amfi_reveal_developer_mode(mux, lockdown.as_mut()))
     }
 
     /// Enables/disables Wi-Fi sync (requires pairing).
