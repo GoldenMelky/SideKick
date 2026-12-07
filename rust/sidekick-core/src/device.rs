@@ -191,11 +191,11 @@ async fn restore_session(
     *lockdown = None;
     let mut client = connect_lockdown(mux).await?.0;
 
-    let ok = client.start_session(pf).await.map_err(map_idevice_error)?;
-    if !ok {
-        log::warn!("sessione non avviata: record di pairing non più valido");
-        return Err(SidekickError::NotPaired);
-    }
+    // `start_session` returns `Ok(legacy)` where legacy = ProductVersion
+    // major < 5: on modern iOS it returns `Ok(false)` on SUCCESS (the TLS
+    // session is up either way). Any `Ok` means success; `Err` means the
+    // record is no longer valid and the caller drops it.
+    let _legacy = client.start_session(pf).await.map_err(map_idevice_error)?;
     *paired = true;
     *lockdown = Some(client);
     Ok(())
