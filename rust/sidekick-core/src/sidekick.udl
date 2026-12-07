@@ -1,4 +1,118 @@
 namespace sidekick {
     /// Smoke-test function: proves the Rust -> Kotlin FFI pipeline end to end.
     string core_version();
+
+    /// Opens an iOS device over a raw USB connection.
+    ///
+    /// `fd` is the descriptor from Android's hidden
+    /// `UsbDeviceConnection.getFileDescriptor()` (owned by Kotlin);
+    /// `ep_in`/`ep_out`/`max_packet_size` describe the Apple usbmux bulk
+    /// interface (class 0xFF / subclass 0xFE / protocol 2). `pairing_dir` is
+    /// an absolute app-private directory where pairing records are stored as
+    /// `<udid>.plist`. `serial_number` is the USB descriptor serial (may be
+    /// empty). Performs the mux handshake, connects lockdown (port 62078)
+    /// and reads the pre-trust device properties.
+    [Throws=SidekickError]
+    DeviceHandle open_device(
+        i32 fd,
+        u32 ep_in,
+        u32 ep_out,
+        u32 max_packet_size,
+        string pairing_dir,
+        string serial_number
+    );
+};
+
+/// Classification of every failure crossing the FFI boundary. Kotlin maps
+/// each variant to an Italian user-facing message; no secrets ever travel
+/// in error payloads.
+[Error]
+enum SidekickError {
+    /// USB transport failed (handshake, bulk ioctl, device went away).
+    "UsbError",
+    /// Lockdown request failed or returned a malformed response.
+    "LockdownError",
+    /// The operation needs a trusted (paired) session.
+    "NotPaired",
+    /// Pairing timed out waiting for the user to tap "Trust" on the device.
+    "TrustPending",
+    /// The user tapped "Don't Trust" on the device.
+    "TrustDenied",
+    /// The device is password-protected and refused pairing.
+    "PasswordProtected",
+    /// A device response did not arrive in time.
+    "Timeout",
+    /// The operation is not supported by this device / iOS version.
+    "Unsupported",
+    /// Anything else (serialization, filesystem, ...).
+    "Internal",
+};
+
+/// Real device properties read from lockdown (never fabricated).
+/// Fields that are not available on a given device/iOS version carry
+/// documented sentinels: empty string or 0.
+dictionary DeviceInfo {
+    /// UniqueDeviceID from lockdown.
+    string udid;
+    /// DeviceName from lockdown.
+    string name;
+    /// Raw ProductType identifier, e.g. "iPad14,8".
+    string product_type;
+    /// Friendly marketing name derived from ProductType; falls back to
+    /// the raw ProductType when unknown.
+    string friendly_name;
+    /// ProductVersion from lockdown, e.g. "18.2".
+    string os_version;
+    /// SerialNumber: lockdown value when available, else the USB
+    /// descriptor serial passed at open time; "N/D" when neither.
+    string serial_number;
+    /// UniqueChipID formatted as 0x..., or "N/D" when the device does
+    /// not expose it (common on modern hardware over raw USB).
+    string ecid;
+    /// TotalDiskCapacity in bytes (com.apple.disk_usage); 0 when unknown.
+    u64 total_bytes;
+    /// TotalDataAvailable in bytes (com.apple.disk_usage); 0 when unknown.
+    u64 available_bytes;
+    /// AMFI developer-mode status (iOS 16+); false when unavailable.
+    boolean developer_mode;
+    /// Whether a trusted lockdown session is established.
+    boolean paired;
+};
+
+/// A connected iOS device: owns the usbmux mux, the lockdown connection
+/// and the tokio runtime driving them. All methods block the calling
+/// thread (call from a background dispatcher, e.g. Kotlin Dispatchers.IO).
+///
+/// The underlying USB file descriptor is owned by the Kotlin side: the
+/// `UsbDeviceConnection` must outlive this handle and be closed only
+/// after `close()`.
+interface DeviceHandle {
+    /// Reads the full device info. Restores a stored pairing session when
+    /// a valid pairing record exists for this UDID.
+    [Throws=SidekickError]
+    DeviceInfo get_device_info();
+
+    /// Pairs with the device: generates a host key, sends the lockdown
+    /// `Pair` request and waits up to ~60 s for the user to tap "Trust".
+    /// On success the pairing record is persisted under the pairing dir
+    /// and a trusted session is started (Wi-Fi sync enabled best-effort).
+    [Throws=SidekickError]
+    void pair();
+
+    /// Whether a trusted lockdown session is currently established.
+    boolean is_paired();
+
+    /// Asks the device to show the "Developer Mode" settings option
+    /// (AMFI action 0, iOS 16+/18+).
+    [Throws=SidekickError]
+    void reveal_developer_mode_option();
+
+    /// Enables/disables Wi-Fi sync (lockdown `EnableWifiConnections` in
+    /// the `com.apple.mobile.wireless_lockdown` domain). Requires pairing.
+    [Throws=SidekickError]
+    void set_wifi_sync(boolean enable);
+
+    /// Tears down the lockdown connection and stops the mux read thread.
+    /// Idempotent.
+    void close();
 };

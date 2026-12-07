@@ -7,3 +7,6 @@
 [bindings.kotlin]
 package_name = "com.example.core.real.uniffi"
 cdylib_name = "sidekick_core"
+# minSdk 24 < 28: force the JNA-based object cleaner (java.lang.ref.Cleaner
+# is Java 9+/API 28+). Keeps the generated bindings safe on all supported APIs.
+java_8_compatible = true

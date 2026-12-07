@@ -16,3 +16,16 @@ sidekick-usbmux = { path = "../sidekick-usbmux" }
 idevice = { version = "0.1.68", default-features = false, features = ["ring", "pair", "amfi"] }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "io-util", "time"] }
 libc = "0.2"
+# Same semver range as idevice's `plist` dep so cargo unifies to one version
+# (we hand `plist::Value` to LockdownClient::set_value).
+plist = "1.8"
+uuid = { version = "1", features = ["v4"] }
+log = "0.4"
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger = "0.15"
+
+[dev-dependencies]
+# Same version idevice resolves to (unified by cargo); used only to build
+# dummy pairing records in tests.
+rustls = "0.23"
