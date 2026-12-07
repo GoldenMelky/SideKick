@@ -114,5 +114,10 @@ interface DeviceHandle {
 
     /// Tears down the lockdown connection and stops the mux read thread.
     /// Idempotent.
-    void close();
+    ///
+    /// Named `shutdown` (not `close`): uniffi 0.33 always makes generated
+    /// interfaces implement `AutoCloseable`, whose generated `close()`
+    /// (object destruction) would conflict with a UDL method of the same
+    /// name — Kotlin refuses to compile the two `close()` overloads.
+    void shutdown();
 };

@@ -576,7 +576,11 @@ impl DeviceHandle {
     }
 
     /// Tears down the lockdown connection and stops the mux read thread.
-    pub fn close(&self) {
+    /// Idempotent. Named `shutdown`, not `close`: uniffi 0.33 generated
+    /// interfaces are `AutoCloseable` and a UDL method called `close`
+    /// collides with the generated `AutoCloseable.close()` (two overloads,
+    /// CONFLICTING_OVERLOADS in Kotlin).
+    pub fn shutdown(&self) {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if guard.closed {
             return;
