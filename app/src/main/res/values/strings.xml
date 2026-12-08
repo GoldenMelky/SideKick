@@ -125,6 +125,7 @@
     <string name="edit_ipa_entitlements_hint">&lt;key&gt;com.apple.security.application-groups&lt;/key&gt;</string>
     <string name="edit_ipa_btn_restore">Ripristina originale</string>
     <string name="edit_ipa_btn_save">Salva</string>
+    <string name="edit_ipa_btn_saving">Salvataggio…</string>
     <string name="edit_ipa_saved_msg">Modifiche salvate per %1$s</string>
     <string name="edit_ipa_restored_msg">Parametri originali ripristinati</string>
 

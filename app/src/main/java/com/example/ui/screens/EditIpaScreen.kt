@@ -28,6 +28,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -44,6 +45,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,7 +74,13 @@ fun EditIpaRoute(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    BackHandler(onBack = onBack)
+    // Long operations (the IPA rebuild for heavy packages) run on the
+    // ViewModel: mirror the busy flag so the Save button can spin.
+    val busyAppId by viewModel.busyAppId.collectAsState()
+
+    // Do not let the user leave while a save is in flight: the success
+    // callback navigates back on its own.
+    BackHandler(enabled = busyAppId == null, onBack = onBack)
 
     val app = remember(appId) { viewModel.getAppById(appId) }
     if (app == null) {
@@ -86,6 +94,7 @@ fun EditIpaRoute(
 
     EditIpaScreen(
         app = app,
+        isSaving = busyAppId == app.id,
         onBack = onBack,
         onRestoreOriginal = { done -> viewModel.restoreOriginalApp(app.id, done) },
         onSave = { edits ->
@@ -99,6 +108,7 @@ fun EditIpaRoute(
 @Composable
 fun EditIpaScreen(
     app: IpaApp,
+    isSaving: Boolean = false,
     onBack: () -> Unit,
     onRestoreOriginal: ((IpaApp) -> Unit) -> Unit,
     onSave: (IpaEdits) -> Unit,
@@ -277,6 +287,7 @@ fun EditIpaScreen(
                                     extraEntitlements = restored.extraEntitlements
                                 }
                             },
+                            enabled = !isSaving,
                             modifier = Modifier
                                 .weight(1f)
                                 .minimumInteractiveComponentSize()
@@ -305,14 +316,25 @@ fun EditIpaScreen(
                                     )
                                 )
                             },
+                            enabled = !isSaving,
                             modifier = Modifier
                                 .weight(1f)
                                 .minimumInteractiveComponentSize()
                                 .testTag("edit_ipa_save_button")
                         ) {
-                            Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(stringResource(R.string.edit_ipa_btn_save))
+                            if (isSaving) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(stringResource(R.string.edit_ipa_btn_saving))
+                            } else {
+                                Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(stringResource(R.string.edit_ipa_btn_save))
+                            }
                         }
                     }
                 }

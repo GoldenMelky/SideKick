@@ -35,6 +35,9 @@ class AppsViewModel(
 
     private val _isImporting = MutableStateFlow(false)
     private val _busyAppId = MutableStateFlow<String?>(null)
+
+    /** The app a long-running operation is working on, or null. */
+    val busyAppId: StateFlow<String?> = _busyAppId.asStateFlow()
     private val _errorBanner = MutableStateFlow<String?>(null)
     private val _showActiveLimitDialog = MutableStateFlow(false)
     val showActiveLimitDialog: StateFlow<Boolean> = _showActiveLimitDialog.asStateFlow()
