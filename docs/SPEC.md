@@ -1,6 +1,6 @@
 # SideKick – Core implementation spec
 
-Single source of truth for the agent. Re-read this file AND `docs/PROGRESS.md` before starting every milestone, and whenever unsure about a rule. Only the user edits this file; if you think it must change, propose the change and wait.
+Single source of truth for the agent. At the start of a task read only the section of the current milestone (plus the rules below); do not re-read this file or `docs/STATUS.md` later in the same session. Current state, open issues and sub-tasks live in `docs/STATUS.md`; `docs/PROGRESS.md` is a frozen archive (grep only). Only the user edits this file; if you think it must change, propose the change and wait.
 
 Report to the user in Italian. Code and comments in English. User-visible error strings in Italian.
 
@@ -12,19 +12,20 @@ SideKick is an Android app that signs iOS IPAs with a FREE Apple ID and installs
 
 1. Work on branch `feat/real-core`.
 2. COMMIT AFTER EVERY CHANGE: one logical change per commit, conventional messages (`feat:`, `fix:`, `build:`, `test:`, `docs:`). Never batch, never rewrite history. Try `git push -u origin feat/real-core` at the end of each milestone; if auth fails, do not loop, just note it in the report.
-3. NEVER INVENT APIs. Before using a crate/class/protocol detail, read its docs or source (`~/.cargo/registry/src/*`, docs.rs, upstream repos and examples). If unsure, write a minimal compile test first. Names and byte values marked "verify" are from memory and may be wrong.
+3. NEVER INVENT APIs. Before using a crate/class/protocol detail, check it with ONE targeted `grep -n -A 20` in the source (`~/.cargo/registry/src/*`, vendored crates, Android SDK sources), never by reading whole modules, then write the code: a compile error is the verification. If still unsure, write a minimal compile test. Names and byte values marked "verify" are from memory and may be wrong.
 4. Do NOT change `SideloadCore` signatures or the Compose UI. You may add new interfaces/classes. Allowed UI exceptions are only those explicitly listed in this file. If a contract change is truly needed, stop and send a proposal.
-5. Keep `docs/PROGRESS.md` (done / how verified / open issues) and commit it often.
+5. Keep `docs/STATUS.md` (state / how verified / open issues) current: at most 5 lines per sub-task, no long logs, commit it with the sub-task. `docs/PROGRESS.md` is frozen.
 6. Never claim something works unless you ran it. Label every feature VERIFIED (ran and observed, say on what), COMPILES-ONLY or STUB. A STUB must return `Result.failure("Non ancora implementato")`, never fake success or fake data. A path that was never executed is not VERIFIED.
 7. Secrets: never log or commit Apple ID, password, tokens, cert private keys, pairing records. Redact in logs. Tokens/keys are stored encrypted with an Android Keystore key. Never store the password.
-8. Limited context: small steps, re-read a file before editing it, run builds/tests often.
+8. Limited context: small steps, never read a whole file over 200 lines or the same range twice, re-read only the lines you are about to edit, run builds/tests often.
 9. Machine-local setup is never committed: `~/.gradle/gradle.properties` (JDK 21, not 27), `local.properties`, `debug.keystore`.
+10. Milestones are split into sub-tasks in `docs/STATUS.md`. Do ONE sub-task per session: commit, update STATUS, report in at most 10 lines, STOP. The full DELIVERY below happens at the end of the milestone (last sub-task).
 
 ## Apple-facing rules (apply to every milestone)
 
 - No automatic retries against Apple endpoints: at most one attempt per user action. On error, show the message and stop (risk of account lockout).
 - Tests that need real credentials are `#[ignore]` and read environment variables. The agent does NOT run them; the user tests logins by hand on the phone.
-- Never put real Apple IDs, passwords or tokens in code, tests, logs, commits or PROGRESS.md.
+- Never put real Apple IDs, passwords or tokens in code, tests, logs, commits or STATUS.md.
 - Free account limits to respect: max 3 active apps, 10 App IDs per week, 7-day certificates/profiles.
 
 ## Architecture
@@ -34,7 +35,7 @@ SideKick is an Android app that signs iOS IPAs with a FREE Apple ID and installs
 - Kotlin: `core/real/RealSideloadCore : SideloadCore` holds the StateFlows and persistence, delegates to Rust. `SideKickApplication` picks Real or Fake.
 - `UsbBridge` (Kotlin): UsbManager, attach/detach, permission, passes the USB fd to Rust.
 - Rust modules: usb_mux, lockdown/pairing (incl. `canonical_pair.rs`), services (afc, installation_proxy, amfi), apple_auth, provisioning, ipa, signer, store.
-- Reuse existing crates where possible (`idevice`, `isideload`, `apple-codesign`/zsign, `rusb`). Document each choice in PROGRESS.md.
+- Reuse existing crates where possible (`idevice`, `isideload`, `apple-codesign`/zsign, `rusb`). Document each choice in STATUS.md (one line).
 
 ## USB without usbmuxd (implemented in M1, kept for reference)
 
@@ -44,7 +45,7 @@ Android has no usbmuxd. The mux layer runs in userspace: Rust opens the device f
 
 ### M1 – USB + pairing: DONE (approved by the user)
 Verified on hardware: attach, mux handshake, lockdown info, pairing with Trust tap, persisted pairing record, session restore after restart, AMFI Developer Mode status with Dev Mode ON, real values in the UI.
-Honest labels to keep in PROGRESS.md:
+Honest labels to keep in STATUS.md:
 - Dev Mode status read = VERIFIED (only with Dev Mode ON).
 - AMFI reveal = COMPILES-ONLY (never run with Dev Mode OFF).
 - Wi-Fi sync = flag set only; real Wi-Fi connection is NOT verified (M5).
@@ -54,7 +55,7 @@ Open items:
 - Document the idevice bug (RootCertificate == HostCertificate) and the `canonical_pair.rs` fix; draft the upstream issue in `docs/upstream-issue-idevice.md` without opening it.
 
 ### M2 – Apple auth + anisette
-- `login(email, password, onTwoFactor)`: SRP/GrandSlam auth, anisette from `anisetteUrl` (default https://ani.iloader.app; https://ani.sidestore.io is dead for provisioning since 2026-10 — Apple-side 401, see PROGRESS; verify a candidate with a plain GET that it responds, without logging in, and document the outcome; if dead, report and propose alternatives), 2FA through the callback (trusted device or SMS code).
+- `login(email, password, onTwoFactor)`: SRP/GrandSlam auth, anisette from `anisetteUrl` (default https://ani.iloader.app; https://ani.sidestore.io is dead for provisioning since 2026-10 — Apple-side 401, see `docs/PROGRESS.md` (archive); verify a candidate with a plain GET that it responds, without logging in, and document the outcome; if dead, report and propose alternatives), 2FA through the callback (trusted device or SMS code).
 - Return `AppleAccount` with REAL data: team id, account type FREE/DEVELOPER, certificate expiry, App ID counter. No defaults.
 - Session: Rust returns an opaque blob; Kotlin encrypts it with Android Keystore (AES-GCM) and stores it. Never the password.
 - Implement `testAnisette`, `setAnisetteUrl`, `logout`.

@@ -1,3 +1,5 @@
+> **FROZEN ARCHIVE — do not read in full.** Current state lives in `docs/STATUS.md`. Source comments reference this file by name; use `grep -n` for a specific keyword only.
+
 # SideKick Core — Progress Log
 
 Legend: **VERIFIED** = ran and observed. **COMPILES-ONLY** = builds but not run. **STUB** = returns `Result.failure("Non ancora implementato")`.
