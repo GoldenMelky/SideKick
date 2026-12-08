@@ -6,6 +6,7 @@ import com.example.core.AppleAccount
 import com.example.core.SimulationControls
 import kotlinx.coroutines.flow.flowOf
 import com.example.core.LogLevel
+import com.example.core.SessionRestoreStatus
 import com.example.core.SideloadCore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -29,6 +30,7 @@ data class AccountUiState(
     val isLoading: Boolean = false,
     val account: AppleAccount? = null,
     val isLoggingIn: Boolean = false,
+    val isRestoringSession: Boolean = false,
     val showTwoFactorPrompt: Boolean = false,
     val anisetteUrl: String = "https://ani.iloader.app",
     val anisetteStatus: AnisetteTestStatus = AnisetteTestStatus.IDLE,
@@ -48,6 +50,7 @@ class AccountViewModel(
     private val _anisetteStatus = MutableStateFlow(AnisetteTestStatus.IDLE)
     private val _anisetteMsg = MutableStateFlow<String?>(null)
     private val _isBusyAdvanced = MutableStateFlow(false)
+    private val restoreStatus = core as? SessionRestoreStatus
 
     private val _events = MutableSharedFlow<String>()
     val events: SharedFlow<String> = _events.asSharedFlow()
@@ -83,6 +86,8 @@ class AccountViewModel(
         state.copy(simulateRandomErrors = simErrors)
     }.combine(_isBusyAdvanced) { state, busy ->
         state.copy(isBusyAdvancedAction = busy)
+    }.combine(restoreStatus?.isRestoringSession ?: flowOf(false)) { state, restoring ->
+        state.copy(isRestoringSession = restoring)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),

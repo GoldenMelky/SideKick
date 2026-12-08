@@ -780,6 +780,12 @@ User's manual test with `https://ani.iloader.app` and a real free Apple ID:
   correct Italian plurals; the fabricated `latenza 42ms` is gone from the anisette success
   message (the contract returns `Result<Unit>`, no latency). No `SideloadCore` signature or
   Compose structure changes.
+- Session restore indicator (2026-12-08, user-approved): while the saved Apple session is
+  being restored at startup, the signed-out Account card shows a spinner with
+  `Ripristino della sessione Apple…`, driven by the real core state through the optional
+  `SessionRestoreStatus` interface (kept outside `SideloadCore`; the Fake is unchanged).
+  The login form stays usable. **COMPILES-ONLY** until a saved session exists again (the app
+  data was wiped during the lag investigation).
 
 **M2 acceptance: PASSED on real hardware.** (M3 not started, awaiting the user's confirmation.)
 

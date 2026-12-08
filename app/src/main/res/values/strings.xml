@@ -198,6 +198,7 @@
     <string name="account_card_title">Apple ID</string>
     <string name="account_signed_in">Connesso</string>
     <string name="account_signed_out">Non connesso</string>
+    <string name="account_restoring_session">Ripristino della sessione Apple…</string>
     <string name="account_type_free">Gratuito</string>
     <string name="account_type_developer">Sviluppatore</string>
     <string name="account_cert_none">Nessun certificato di sviluppo</string>

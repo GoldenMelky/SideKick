@@ -21,6 +21,7 @@ import com.example.core.LogLevel
 import com.example.core.RefreshEvent
 import com.example.core.RefreshStatus
 import com.example.core.RenewalHistoryItem
+import com.example.core.SessionRestoreStatus
 import com.example.core.SideloadCore
 import com.example.core.StepState
 import com.example.core.real.uniffi.AppleAccountInfo
@@ -74,7 +75,7 @@ import java.util.concurrent.ConcurrentHashMap
  * Threading: every FFI call blocks, so all device work runs on
  * Dispatchers.IO; the broadcast receiver only schedules work.
  */
-class RealSideloadCore(context: Context) : SideloadCore {
+class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
 
     private val appContext = context.applicationContext
     private val usbManager = appContext.getSystemService(Context.USB_SERVICE) as UsbManager
@@ -113,6 +114,9 @@ class RealSideloadCore(context: Context) : SideloadCore {
 
     private val _logLevel = MutableStateFlow(LogLevel.INFO)
     override val logLevel: StateFlow<LogLevel> = _logLevel.asStateFlow()
+
+    private val _isRestoringSession = MutableStateFlow(false)
+    override val isRestoringSession: StateFlow<Boolean> = _isRestoringSession.asStateFlow()
 
     // ---- open device sessions ----
 
@@ -485,6 +489,7 @@ class RealSideloadCore(context: Context) : SideloadCore {
             return
         } ?: return // no saved session
 
+        _isRestoringSession.value = true
         try {
             val info = appleRestoreSession(blob, _anisetteUrl.value, appleDir.path)
             _account.value = info.toAppleAccount(isSignedIn = true)
@@ -496,6 +501,8 @@ class RealSideloadCore(context: Context) : SideloadCore {
             Log.e(TAG, "panic del core durante il ripristino (blob conservato)", e)
         } catch (t: Throwable) {
             Log.e(TAG, "ripristino sessione inatteso (blob conservato)", t)
+        } finally {
+            _isRestoringSession.value = false
         }
     }
 

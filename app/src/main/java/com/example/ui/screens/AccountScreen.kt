@@ -225,6 +225,7 @@ fun AccountScreen(
                             AppleAccountCard(
                                 account = uiState.account,
                                 isLoggingIn = uiState.isLoggingIn,
+                                isRestoring = uiState.isRestoringSession,
                                 onLogin = onLogin,
                                 onLogout = onLogout
                             )
@@ -259,6 +260,7 @@ fun AccountScreen(
                     AppleAccountCard(
                         account = uiState.account,
                         isLoggingIn = uiState.isLoggingIn,
+                        isRestoring = uiState.isRestoringSession,
                         onLogin = onLogin,
                         onLogout = onLogout
                     )
@@ -296,6 +298,7 @@ fun AccountScreen(
 private fun AppleAccountCard(
     account: AppleAccount?,
     isLoggingIn: Boolean,
+    isRestoring: Boolean,
     onLogin: (String, String) -> Unit,
     onLogout: () -> Unit
 ) {
@@ -415,6 +418,22 @@ private fun AppleAccountCard(
                     Text(stringResource(R.string.account_btn_logout))
                 }
             } else {
+                if (isRestoring) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Text(
+                            text = stringResource(R.string.account_restoring_session),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
                 var email by remember { mutableStateOf("") }
                 var password by remember { mutableStateOf("") }
                 var showPassword by remember { mutableStateOf(false) }

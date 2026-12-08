@@ -63,6 +63,15 @@ interface SideloadCore {
 }
 
 /**
+ * Optional capability exposed by the real core: reports the background
+ * Apple-session restore so the UI can show a spinner. Kept OUTSIDE
+ * [SideloadCore] so the UI contract and the Fake stay unchanged.
+ */
+interface SessionRestoreStatus {
+    val isRestoringSession: StateFlow<Boolean>
+}
+
+/**
  * Solo per il Fake: controlli di simulazione per provare la UI.
  * Il core reale NON li implementa; i ViewModel li usano solo se presenti.
  */
