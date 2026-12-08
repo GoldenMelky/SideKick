@@ -108,11 +108,7 @@ class RealSideloadCore(context: Context) : SideloadCore {
 
     override val renewalHistory: StateFlow<List<RenewalHistoryItem>> = MutableStateFlow(emptyList())
 
-    private val _anisetteUrl = MutableStateFlow(
-        normalizeAnisetteUrl(
-            prefs.getString(KEY_ANISETTE_URL, DEFAULT_ANISETTE_URL) ?: DEFAULT_ANISETTE_URL
-        )
-    )
+    private val _anisetteUrl = MutableStateFlow(loadAnisetteUrl())
     override val anisetteUrl: StateFlow<String> = _anisetteUrl.asStateFlow()
 
     private val _logLevel = MutableStateFlow(LogLevel.INFO)
@@ -461,6 +457,22 @@ class RealSideloadCore(context: Context) : SideloadCore {
     // ---- M2 real actions: Apple account ----
 
     /**
+     * Loads the saved anisette URL. The previous default
+     * (`ani.sidestore.io`) can no longer complete provisioning (Apple-side
+     * 401), so it is migrated to the current default. A URL the user chose
+     * explicitly is kept untouched.
+     */
+    private fun loadAnisetteUrl(): String {
+        val stored = prefs.getString(KEY_ANISETTE_URL, DEFAULT_ANISETTE_URL) ?: DEFAULT_ANISETTE_URL
+        val normalized = normalizeAnisetteUrl(stored)
+        if (normalized == LEGACY_DEFAULT_ANISETTE_URL) {
+            prefs.edit().putString(KEY_ANISETTE_URL, DEFAULT_ANISETTE_URL).apply()
+            return DEFAULT_ANISETTE_URL
+        }
+        return normalized
+    }
+
+    /**
      * Restores the saved Apple session at startup (background). The blob
      * stays on disk even when the restore fails (the user retries or signs
      * in again): no silent defaults, no automatic retries against Apple.
@@ -646,8 +658,15 @@ class RealSideloadCore(context: Context) : SideloadCore {
         const val TAG = "SideKickCore"
         const val KEY_ANISETTE_URL = "anisette_url"
 
-        /** SPEC default (verified alive 2026-12-08; see docs/PROGRESS.md). */
-        const val DEFAULT_ANISETTE_URL = "https://ani.sidestore.io"
+        /**
+         * SPEC default. `https://ani.sidestore.io` can no longer complete
+         * anisette provisioning (Apple-side 401, 2026-12-08); iloader's
+         * server provisions successfully (verified on host and on device).
+         */
+        const val DEFAULT_ANISETTE_URL = "https://ani.iloader.app"
+
+        /** Old default, migrated on load; kept only to recognise it. */
+        const val LEGACY_DEFAULT_ANISETTE_URL = "https://ani.sidestore.io"
     }
 }
 

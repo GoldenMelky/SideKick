@@ -30,7 +30,7 @@ data class AccountUiState(
     val account: AppleAccount? = null,
     val isLoggingIn: Boolean = false,
     val showTwoFactorPrompt: Boolean = false,
-    val anisetteUrl: String = "https://ani.sidestore.io",
+    val anisetteUrl: String = "https://ani.iloader.app",
     val anisetteStatus: AnisetteTestStatus = AnisetteTestStatus.IDLE,
     val anisetteMessage: String? = null,
     val logLevel: LogLevel = LogLevel.INFO,

@@ -54,7 +54,7 @@ Open items:
 - Document the idevice bug (RootCertificate == HostCertificate) and the `canonical_pair.rs` fix; draft the upstream issue in `docs/upstream-issue-idevice.md` without opening it.
 
 ### M2 – Apple auth + anisette
-- `login(email, password, onTwoFactor)`: SRP/GrandSlam auth, anisette from `anisetteUrl` (default https://ani.sidestore.io; verify with a plain GET that it responds, without logging in, and document the outcome; if dead, report and propose alternatives), 2FA through the callback (trusted device or SMS code).
+- `login(email, password, onTwoFactor)`: SRP/GrandSlam auth, anisette from `anisetteUrl` (default https://ani.iloader.app; https://ani.sidestore.io is dead for provisioning since 2026-10 — Apple-side 401, see PROGRESS; verify a candidate with a plain GET that it responds, without logging in, and document the outcome; if dead, report and propose alternatives), 2FA through the callback (trusted device or SMS code).
 - Return `AppleAccount` with REAL data: team id, account type FREE/DEVELOPER, certificate expiry, App ID counter. No defaults.
 - Session: Rust returns an opaque blob; Kotlin encrypts it with Android Keystore (AES-GCM) and stores it. Never the password.
 - Implement `testAnisette`, `setAnisetteUrl`, `logout`.

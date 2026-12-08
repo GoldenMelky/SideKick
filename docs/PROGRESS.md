@@ -749,10 +749,10 @@ only; `apple_test_anisette` deliberately keeps the server's value (otherwise the
 asking the server and always "succeed").
 
 **Default URL:** `https://ani.sidestore.io` still answers `client_info` 200 but can no longer
-provision. Per SPEC ("if dead, report and propose alternatives"), the proposed new default is
-`https://ani.iloader.app` (provisioning VERIFIED above, it is also upstream isideload's default).
-Awaiting the user's approval; meanwhile the URL can be changed in Settings and the change is
-persisted.
+provision. Per SPEC ("if dead, report and propose alternatives") the default is now
+`https://ani.iloader.app` (provisioning VERIFIED above, it is also upstream isideload's default),
+and a one-time migration rewrites the stored preference only when it still equals the old
+default; a URL chosen by the user is kept.
 
 Status: provisioning against `ani.iloader.app` **VERIFIED (host)**; Apple login from the app
 still **COMPILES-ONLY** (credentials + 2FA, user's manual test).
@@ -770,8 +770,8 @@ User's manual test with `https://ani.iloader.app` and a real free Apple ID:
 - Session persistence: `files/secure/account.session` created 0600; after `force-stop` +
   relaunch the app restored it — logcat `sessione Apple ripristinata` — with the same team,
   using the saved anisette URL. **VERIFIED on device.**
-- Anisette URL used and saved: `https://ani.iloader.app` (the default `ani.sidestore.io`
-  cannot provision, see fix 2 above). The default is still `ani.sidestore.io` pending approval.
+- Anisette URL used and saved: `https://ani.iloader.app` (the old default `ani.sidestore.io`
+  cannot provision, see fix 2 above; the new default is `ani.iloader.app`).
 - No `FATAL EXCEPTION` / `Fatal signal`; the `android_logger ... already initialized` line is
   benign repeated-init noise.
 
@@ -779,10 +779,8 @@ User's manual test with `https://ani.iloader.app` and a real free Apple ID:
 
 ## Open issues
 
-- M2: default anisette URL `https://ani.sidestore.io` can no longer provision (Apple-side 401;
-  `ani.iloader.app` works and was used for acceptance). Proposed default change + stored-value
-  migration: awaiting the user's approval (SPEC says to propose alternatives when the default
-  is dead).
+- M2: ~~default anisette URL `https://ani.sidestore.io` can no longer provision~~ — resolved
+  2026-12-08: default is `https://ani.iloader.app` + one-time migration of the old default.
 - M2: 2FA binary-contract limitations (documented in `sidekick.udl` + `apple_auth/mod.rs`):
   `NeedsUnknown2FA` + `SubmitCode` bails; `NeedsExtraStep` bails unless the private `get_pet()`
   succeeds; the contract cannot express SMS/device-number SELECTION (only a code string).
