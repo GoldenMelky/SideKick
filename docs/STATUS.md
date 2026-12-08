@@ -43,7 +43,20 @@ Goal and acceptance: `docs/SPEC.md` § M4. Order of `InstallStep`: APPLE_LOGIN, 
 - [x] **M4.3** Vault storage: Keystore-backed `VaultStorage` via `VaultBridge` (UDL callback) + Kotlin `VaultStore` (AES-256-GCM, `[version][iv][ct+tag]`, atomic write). Commit `70f048c`. VERIFIED host-side; Keystore path COMPILES-ONLY (like SessionVault).
 - [x] **M4.4** Rust install flow in `sidekick-core/src/install.rs`: `sign_only_app` + `DeviceHandle.install_app` (UDL: `InstallStep`, `InstallProgressBridge`). Session-blob account restore → `DeveloperSession` → device registration → pinned `Sideloader` (First team, Revoke certs, extensions ReuseMain, `VaultStorage`, `set_extra_entitlements` vendor patch; `get-task-allow` forced) → manual zip extraction (no `temp_dir`) → sign → AFC install. Commit `21cc136`. VERIFIED (60 tests, clippy, gradle); device path COMPILES-ONLY until M4.6.
 - [x] **M4.5** Kotlin `RealSideloadCore.install()` (channelFlow + Rust progress bridge → `InstallStep`, Italian errors + logLine, quota pre-check `weeklyAppIdsUsed`/`weeklyAppIdsMax`, post-install bookkeeping) and `signOnlyApp` (`sign_only_app` → zip `Payload/<name>.app` → MediaStore Downloads, API 29+ only, below that an honest Italian failure). No `SideloadCore` signature changes. Commit `48fbecc`. VERIFIED (gradle unit tests + assembleDebug); device paths COMPILES-ONLY until M4.6.
-- [x] **M4.6** DELIVERY done: `testDebugUnitTest assembleDebug` OK, APK installed + launched on the Wi-Fi adb device (Pixel 8, `192.168.188.65:5555`), logcat clean (no FATAL EXCEPTION; `sidekick-core 0.1.0` loaded, IPA library loaded). Full report delivered in chat; manual iPad test checklist handed to the user. Awaiting the user's explicit confirmation before M5.
+- [x] **M4.6** DELIVERY done: `testDebugUnitTest assembleDebug` OK, APK installed + launched on the Wi-Fi adb device (Pixel 8, `192.168.188.65:5555`), logcat clean (no FATAL EXCEPTION; `sidekick-core 0.1.0` loaded, IPA library loaded). Manual iPad test PASSED (user confirmed 2026-12-08: "funziona perfettamente").
+
+## M5 — Wi-Fi + automatic refresh (planning approved by the user 2026-12-08)
+
+- [ ] **M5.1** Rust TCP lockdown: generalize the install/sign pipeline over `Box<dyn IdeviceProvider>`; `DeviceHandle` gains a TCP transport; new UDL `open_device_tcp(ip_address, pairing_dir)` matching a stored pairing record by HostID. Host tests where possible.
+- [ ] **M5.2** Kotlin wireless: `scanWirelessDevices` via NsdManager (`_apple-mobdev2._tcp`, resolve + verify over TCP lockdown); `addManualWirelessDevice(name, ip)`; devices list with `ConnectionType.WIFI`.
+- [ ] **M5.3** `setDeviceAutoRefresh(deviceId, enabled)` + per-device flag persistence (contract already carries `autoRefreshEnabled`).
+- [ ] **M5.4** `refreshAll()`: re-sign + reinstall active apps expiring within N days on reachable auto-refresh devices; fill `renewalHistory`.
+- [ ] **M5.5** Background: WorkManager periodic worker + foreground service (Android 14+ correct type) + POST_NOTIFICATIONS; `RefreshSettingsStore` interface injected from the Application + minimum `WirelessViewModel` change (no `SideloadCore` changes).
+- [ ] **M5.6** DELIVERY per `docs/SPEC.md`, then STOP.
+
+M5 design decisions:
+- `idevice` 0.1.68 ships `TcpProvider` (feature `tcp`): `IdeviceProvider` over `TcpStream` + stored `PairingFile` — wireless = lockdown TCP 62078, no new crate; enable the `tcp` feature in `sidekick-core/Cargo.toml`.
+- A wireless device must already be paired over USB (record `<udid>.plist`); the TCP open matches the record by the HostID from the handshake. No automatic Wi-Fi pairing setup.
 
 Design decisions already taken (do not re-investigate; if one turns out wrong, report it):
 - `MuxDevice` must NOT be `Clone` (its `Drop` shuts the device down); use `MuxHandle` instead.
