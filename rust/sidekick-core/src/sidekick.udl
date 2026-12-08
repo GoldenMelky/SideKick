@@ -203,6 +203,22 @@ callback interface TwoFactorBridge {
     string on_two_factor();
 };
 
+/// Vault storage bridge: backs isideload's `SideloadingStorage` with the
+/// Keystore-encrypted file store on the Kotlin side (M4.3). Used by the
+/// install flow for the code-signing private key (stored under
+/// `{sha256(email)}/key`, PKCS#8 DER — never plaintext on disk).
+///
+/// Values are base64 strings, exactly as produced by isideload's
+/// `store_data`/`retrieve_data`. `vault_read` returns null when the key is
+/// absent. `vault_write` with an empty value means "delete" (isideload's
+/// default `delete()`). Both MUST NEVER throw (JNA callback exceptions do
+/// not propagate): `vault_write` returns false on failure and `vault_read`
+/// returns null, and SideKick surfaces it as a storage error.
+callback interface VaultBridge {
+    string? vault_read(string key);
+    boolean vault_write(string key, string value);
+};
+
 /// Everything the UI needs about a signed-in Apple account. Every value
 /// is read from Apple's servers (never fabricated); see the field docs
 /// for the documented sentinels.

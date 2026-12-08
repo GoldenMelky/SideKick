@@ -16,6 +16,9 @@ mod model_names;
 #[allow(dead_code)]
 mod mux_provider;
 mod pairing;
+// Wired into the install flow in M4.4; allow(dead_code) until then.
+#[allow(dead_code)]
+mod vault;
 
 use sidekick_usbmux::UsbEndpoints;
 
@@ -34,6 +37,9 @@ pub use crate::apple_auth::{
     AppleAccountInfo, TwoFactorBridge, apple_login, apple_logout, apple_restore_session,
     apple_test_anisette,
 };
+// The vault bridge trait (M4.3): the scaffolding references `VaultBridge` by
+// name from the crate root, exactly like `TwoFactorBridge`.
+pub use crate::vault::VaultBridge;
 
 // IPA library (M3): `IpaInfo`/`IpaEditSpec` and the two operations are
 // referenced by the scaffolding from the crate root.
