@@ -1,6 +1,7 @@
 package com.example.core.real
 
 import android.content.BroadcastReceiver
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -10,6 +11,8 @@ import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.util.Log
 import com.example.core.AccountType
 import com.example.core.AppleAccount
@@ -30,6 +33,8 @@ import com.example.core.StepState
 import com.example.core.real.uniffi.AppleAccountInfo
 import com.example.core.real.uniffi.DeviceHandle
 import com.example.core.real.uniffi.DeviceInfo
+import com.example.core.real.uniffi.InstallProgressBridge
+import com.example.core.real.uniffi.InstallStep as RustInstallStep
 import com.example.core.real.uniffi.InternalException
 import com.example.core.real.uniffi.IpaEditSpec
 import com.example.core.real.uniffi.SidekickException
@@ -42,13 +47,16 @@ import com.example.core.real.uniffi.coreVersion
 import com.example.core.real.uniffi.ipaEdit
 import com.example.core.real.uniffi.ipaParse
 import com.example.core.real.uniffi.openDevice
+import com.example.core.real.uniffi.signOnlyApp as rustSignOnlyApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
@@ -56,10 +64,13 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -114,6 +125,9 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
 
     /** The Apple session blob, encrypted at rest (Keystore AES-GCM). */
     private val sessionVault = SessionVault(appContext)
+
+    /** Keystore-backed storage backing isideload's SideloadingStorage (M4.3). */
+    private val vaultStore = VaultStore(appContext)
 
     /** Anisette URL persistence (the Rust core receives it per call). */
     private val prefs = appContext.getSharedPreferences("sidekick", Context.MODE_PRIVATE)
@@ -945,14 +959,197 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
         }
     }
 
-    override fun install(appId: String, deviceId: String): Flow<InstallStep> = flow {
-        emit(
-            InstallStep(
-                stage = InstallStage.APPLE_LOGIN,
-                state = StepState.ERROR,
-                message = "Non ancora implementato"
+    // ---- M4 real actions: sign + install ----
+
+    /** Maps the Rust progress enum onto the contract's stage enum. */
+    private fun RustInstallStep.toStage(): InstallStage = when (this) {
+        RustInstallStep.APPLE_LOGIN -> InstallStage.APPLE_LOGIN
+        RustInstallStep.CERTIFICATE -> InstallStage.CERTIFICATE
+        RustInstallStep.APP_ID -> InstallStage.APP_ID
+        RustInstallStep.PROVISIONING -> InstallStage.PROVISIONING
+        RustInstallStep.SIGNING -> InstallStage.SIGNING
+        RustInstallStep.UPLOAD -> InstallStage.UPLOAD
+        RustInstallStep.INSTALLATION -> InstallStage.INSTALLATION
+    }
+
+    /** Italian user-facing message shown while a stage is running. */
+    private fun stageMessage(stage: InstallStage): String = when (stage) {
+        InstallStage.APPLE_LOGIN -> "Verifica della sessione Apple..."
+        InstallStage.CERTIFICATE -> "Recupero del certificato di sviluppo..."
+        InstallStage.APP_ID -> "Registrazione dell'App ID sul portale..."
+        InstallStage.PROVISIONING -> "Download del profilo di provisioning..."
+        InstallStage.SIGNING -> "Firma dell'applicazione..."
+        InstallStage.UPLOAD -> "Trasferimento dell'app sul dispositivo..."
+        InstallStage.INSTALLATION -> "Installazione in corso sul dispositivo..."
+    }
+
+    /** The IPA to sign/install: the edited archive when present, else the original. */
+    private fun effectiveIpa(app: IpaApp): File? {
+        val dir = appDir(app.id)
+        return File(dir, "edited.ipa").takeIf { it.isFile }
+            ?: File(dir, "original.ipa").takeIf { it.isFile }
+    }
+
+    /** Post-install bookkeeping: library status + weekly App ID counter. */
+    private fun markInstalled(appId: String) {
+        _apps.value = _apps.value.map {
+            if (it.id == appId) {
+                it.copy(status = AppStatus.INSTALLED, daysRemaining = 7, hoursRemaining = 168)
+            } else it
+        }
+        // Best-effort counter: the core does not report whether a NEW App ID
+        // was actually registered, so mirror the contract's visible behavior.
+        _account.value = _account.value?.let { acc ->
+            acc.copy(
+                weeklyAppIdsUsed = (acc.weeklyAppIdsUsed + 1)
+                    .coerceAtMost(acc.weeklyAppIdsMax)
             )
-        )
+        }
+    }
+
+    override fun install(appId: String, deviceId: String): Flow<InstallStep> = channelFlow {
+        val app = _apps.value.find { it.id == appId }
+        val handle = findEntry(deviceId)?.handle
+        val account = _account.value
+
+        suspend fun fail(stage: InstallStage, message: String, logLine: String) {
+            send(InstallStep(stage, StepState.ERROR, message, logLine))
+        }
+
+        if (app == null || handle == null) {
+            fail(
+                InstallStage.APPLE_LOGIN,
+                "App o dispositivo non validi",
+                "[ERR] riferimento appId=$appId deviceId=$deviceId non risolto"
+            )
+            return@channelFlow
+        }
+        if (account == null || !account.isSignedIn) {
+            fail(
+                InstallStage.APPLE_LOGIN,
+                "Accesso Apple ID richiesto",
+                "[ERR] nessuna sessione Apple attiva; impossibile firmare"
+            )
+            return@channelFlow
+        }
+
+        // Weekly App ID quota pre-check: isideload has no portal API to read
+        // the quota, so the check is best-effort here; Apple rejects
+        // over-quota registrations with an error that maps back to Italian.
+        if (account.weeklyAppIdsUsed >= account.weeklyAppIdsMax) {
+            fail(
+                InstallStage.APP_ID,
+                "Quota settimanale di App ID raggiunta (${account.weeklyAppIdsUsed}/${account.weeklyAppIdsMax}). Riprova dopo il reset settimanale.",
+                "[ERR] quota app id ${account.weeklyAppIdsUsed}/${account.weeklyAppIdsMax}"
+            )
+            return@channelFlow
+        }
+
+        val ipaPath = effectiveIpa(app)
+        if (ipaPath == null) {
+            fail(
+                InstallStage.APPLE_LOGIN,
+                "File IPA non trovato per questa app.",
+                "[ERR] IPA mancante per ${app.id}"
+            )
+            return@channelFlow
+        }
+
+        val sessionBlob = try {
+            sessionVault.load()
+        } catch (t: Throwable) {
+            Log.e(TAG, "lettura sessione Apple fallita", t)
+            null
+        }
+        if (sessionBlob == null) {
+            fail(
+                InstallStage.APPLE_LOGIN,
+                "Sessione Apple non disponibile. Accedi di nuovo dalla scheda Account.",
+                "[ERR] session blob assente o illeggibile"
+            )
+            return@channelFlow
+        }
+
+        // Progress bridge: invoked synchronously on the FFI thread that runs
+        // `installApp` (same Dispatchers.IO worker), so it MUST NEVER throw.
+        var lastStage = InstallStage.APPLE_LOGIN
+        val events = Channel<InstallStep>(Channel.UNLIMITED)
+        val bridge = object : InstallProgressBridge {
+            override fun onProgress(step: RustInstallStep, percent: Int) {
+                try {
+                    lastStage = step.toStage()
+                    events.trySend(
+                        InstallStep(
+                            stage = lastStage,
+                            state = StepState.RUNNING,
+                            message = stageMessage(lastStage),
+                            logLine = "[FFI] install step=${step.name} percent=$percent"
+                        )
+                    )
+                } catch (t: Throwable) {
+                    Log.w(TAG, "callback di progresso ignorata", t)
+                }
+            }
+        }
+
+        launch(Dispatchers.IO) {
+            try {
+                handle.installApp(
+                    sessionBlob,
+                    _anisetteUrl.value,
+                    appleDir.path,
+                    ipaPath.path,
+                    app.extraEntitlements,
+                    bridge,
+                    vaultStore
+                )
+                markInstalled(app.id)
+                events.send(
+                    InstallStep(
+                        stage = InstallStage.INSTALLATION,
+                        state = StepState.DONE,
+                        message = "Installazione completata.",
+                        logLine = "[FFI] install completato per ${app.bundleId}"
+                    )
+                )
+            } catch (e: SidekickException) {
+                Log.w(TAG, "install fallito: ${e.message}")
+                events.send(
+                    InstallStep(
+                        stage = lastStage,
+                        state = StepState.ERROR,
+                        message = e.italianMessage(),
+                        logLine = "[ERR] install: ${e.message}"
+                    )
+                )
+            } catch (e: InternalException) {
+                Log.e(TAG, "panic del core durante l'installazione", e)
+                events.send(
+                    InstallStep(
+                        stage = lastStage,
+                        state = StepState.ERROR,
+                        message = "Errore interno del core.",
+                        logLine = "[ERR] internal exception"
+                    )
+                )
+            } catch (t: Throwable) {
+                Log.e(TAG, "installazione inattesa", t)
+                events.send(
+                    InstallStep(
+                        stage = lastStage,
+                        state = StepState.ERROR,
+                        message = "Errore inatteso durante l'installazione.",
+                        logLine = "[ERR] ${t.javaClass.simpleName}"
+                    )
+                )
+            } finally {
+                events.close()
+            }
+        }
+        // Drain the progress events until the blocking FFI call finishes.
+        for (step in events) {
+            send(step)
+        }
     }
 
     override suspend fun setAppActive(appId: String, active: Boolean): Result<Unit> =
@@ -1016,7 +1213,143 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
     override suspend fun addManualWirelessDevice(name: String, ipAddress: String): Result<Device> =
         notImplemented()
 
-    override suspend fun signOnlyApp(appId: String): Result<IpaApp> = notImplemented()
+    override suspend fun signOnlyApp(appId: String): Result<IpaApp> =
+        withContext(Dispatchers.IO) {
+            val app = _apps.value.find { it.id == appId }
+                ?: return@withContext failure("App non trovata nella libreria.")
+            if (_account.value == null) {
+                return@withContext failure("Accesso Apple ID richiesto.")
+            }
+            // The MediaStore export needs API 29+; fail before spending time
+            // signing rather than after.
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                return@withContext failure(
+                    "Esportazione in Downloads disponibile solo da Android 10 in su."
+                )
+            }
+
+            val sessionBlob = try {
+                sessionVault.load()
+            } catch (t: Throwable) {
+                Log.e(TAG, "lettura sessione Apple fallita", t)
+                null
+            } ?: return@withContext failure(
+                "Sessione Apple non disponibile. Accedi di nuovo dalla scheda Account."
+            )
+
+            val ipaPath = effectiveIpa(app)
+                ?: return@withContext failure("File IPA non trovato per questa app.")
+
+            // Sign-only has no UI progress channel: technical log only.
+            val bridge = object : InstallProgressBridge {
+                override fun onProgress(step: RustInstallStep, percent: Int) {
+                    Log.i(TAG, "sign-only step=${step.name} percent=$percent")
+                }
+            }
+
+            val signedDirPath = try {
+                rustSignOnlyApp(
+                    sessionBlob,
+                    _anisetteUrl.value,
+                    appleDir.path,
+                    ipaPath.path,
+                    app.extraEntitlements,
+                    bridge,
+                    vaultStore
+                )
+            } catch (e: SidekickException) {
+                Log.w(TAG, "firma fallita: ${e.message}")
+                return@withContext failure(e.italianMessage())
+            } catch (e: InternalException) {
+                Log.e(TAG, "panic del core durante la firma", e)
+                return@withContext failure("Errore interno del core durante la firma.")
+            } catch (t: Throwable) {
+                Log.e(TAG, "firma inattesa", t)
+                return@withContext failure("Errore inatteso durante la firma.")
+            }
+
+            // The signed .app (and its extraction dir) live next to the IPA
+            // inside the sandbox; Kotlin owns them from here (zip + export,
+            // then delete).
+            val signedDir = File(signedDirPath)
+            try {
+                val exportDir = File(appContext.cacheDir, "exports").apply { mkdirs() }
+                val safeName = app.displayName.ifBlank { app.id }
+                    .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                val exportFile = File(exportDir, "$safeName.ipa")
+                zipSignedApp(signedDir, exportFile)
+                exportIpaToDownloads(exportFile)
+                exportFile.delete()
+            } catch (t: Throwable) {
+                Log.e(TAG, "export in Downloads fallito", t)
+                return@withContext failure(
+                    "Firma riuscita ma esportazione in Downloads fallita."
+                )
+            } finally {
+                val workDir = signedDir.parentFile
+                if (workDir != null &&
+                    workDir.absolutePath.startsWith(appDir(app.id).absolutePath)
+                ) {
+                    workDir.deleteRecursively()
+                } else {
+                    signedDir.deleteRecursively()
+                }
+            }
+
+            var signedApp: IpaApp? = null
+            _apps.value = _apps.value.map {
+                if (it.id == appId) {
+                    it.copy(status = AppStatus.SIGNED, daysRemaining = 7, hoursRemaining = 168)
+                        .also { updated -> signedApp = updated }
+                } else it
+            }
+            signedApp?.let { Result.success(it) }
+                ?: failure("App non trovata nella libreria.")
+        }
+
+    /**
+     * Zips the signed `.app` directory into a standard installable layout
+     * (`Payload/<AppName>.app/...`) written to [target].
+     */
+    private fun zipSignedApp(signedDir: File, target: File) {
+        if (!signedDir.isDirectory) {
+            throw IllegalStateException("Pacchetto firmato assente: ${signedDir.path}")
+        }
+        val prefix = "Payload/${signedDir.name}/"
+        var entries = 0
+        ZipOutputStream(BufferedOutputStream(FileOutputStream(target))).use { zip ->
+            signedDir.walkTopDown().filter { it.isFile }.forEach { file ->
+                val relative = file.relativeTo(signedDir).invariantSeparatorsPath
+                zip.putNextEntry(ZipEntry(prefix + relative))
+                file.inputStream().use { it.copyTo(zip) }
+                zip.closeEntry()
+                entries++
+            }
+        }
+        if (entries == 0) {
+            target.delete()
+            throw IllegalStateException("Pacchetto firmato vuoto.")
+        }
+    }
+
+    /** Copies [ipaFile] into the public Downloads folder via MediaStore. */
+    private fun exportIpaToDownloads(ipaFile: File) {
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, ipaFile.name)
+            put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
+            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+        }
+        val uri = appContext.contentResolver.insert(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI, values
+        ) ?: throw IllegalStateException("MediaStore ha rifiutato il nuovo file.")
+        appContext.contentResolver.openOutputStream(uri)?.use { out ->
+            ipaFile.inputStream().use { it.copyTo(out) }
+        } ?: run {
+            appContext.contentResolver.delete(uri, null, null)
+            throw IllegalStateException("Impossibile scrivere il file in Downloads.")
+        }
+        Log.i(TAG, "IPA esportato in Downloads: ${ipaFile.name}")
+    }
 
     override suspend fun deleteApp(appId: String): Result<Unit> = withContext(Dispatchers.IO) {
         val app = _apps.value.find { it.id == appId }
