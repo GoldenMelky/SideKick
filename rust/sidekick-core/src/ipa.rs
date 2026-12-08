@@ -1385,4 +1385,26 @@ mod tests {
         assert!(validate_entitlements("<key>a</key>").is_err());
         assert!(validate_entitlements("not xml").is_err());
     }
+
+    #[test]
+    fn parses_xml_plist_with_the_apple_doctype() {
+        // Real Info.plists carry the Apple DOCTYPE and CRLF-ish whitespace.
+        let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+                   <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\"\n\
+                   \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+                   <plist version=\"1.0\">\n\
+                   <dict>\n\
+                     <key>CFBundleIdentifier</key><string>com.example.doctype</string>\n\
+                   </dict>\n\
+                   </plist>\n";
+        let value = plist::Value::from_reader(Cursor::new(xml.as_bytes()))
+            .map_err(|e| e.to_string())
+            .unwrap();
+        let dict = value.as_dictionary().unwrap().clone();
+        assert_eq!(
+            dict.get("CFBundleIdentifier").unwrap().as_string(),
+            Some("com.example.doctype")
+        );
+    }
 }
+
