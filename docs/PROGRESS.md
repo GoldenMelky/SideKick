@@ -887,6 +887,13 @@ XML plists with Apple's DOCTYPE), so no Apple credentials and no copyrighted con
 - `library.json` and the IPAs are plaintext in app-private storage (Keystore encryption = M6).
 - `sizeMb` is rounded to one decimal, so an archive below 0.05 MB reports `0.0`.
 
+**Post-M3 UI fix (commit `def88aa`, COMPILES-ONLY + build green):** the Save button on the edit
+screen now shows a `CircularProgressIndicator` ("Salvataggio…") and both action buttons are
+disabled while `AppsViewModel.busyAppId` matches the app — rebuilding a heavy IPA takes seconds
+and the user needs feedback. Back navigation is blocked while the save is in flight (the success
+callback navigates back itself). No contract change; the busy flag already existed in the
+ViewModel, it is now exposed as `busyAppId: StateFlow<String?>`.
+
 ## Open issues
 
 - M2: ~~default anisette URL `https://ani.sidestore.io` can no longer provision~~ — resolved
