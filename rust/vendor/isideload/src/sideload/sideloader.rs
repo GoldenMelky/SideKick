@@ -38,6 +38,8 @@ pub struct Sideloader<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> {
     extensions_behavior: ExtensionsBehaviorSelection<E>,
     delete_app_after_install: bool,
     team: Option<DeveloperTeam>,
+    // SideKick (M4.4): extra entitlements overlaid at signing (see `sign`).
+    extra_entitlements: Option<Dictionary>,
 }
 
 impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
@@ -64,7 +66,14 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
             extensions_behavior,
             delete_app_after_install,
             team: None,
+            extra_entitlements: None,
         }
+    }
+
+    /// SideKick (M4.4): set the extra entitlements to overlay on every
+    /// signed bundle at signing time (validated on the SideKick side).
+    pub fn set_extra_entitlements(&mut self, extra: Dictionary) {
+        self.extra_entitlements = Some(extra);
     }
 
     /// Sign the app at the provided path and return the path to the signed app bundle (in a temp dir). To sign and install, see [`Self::install_app`].
@@ -256,6 +265,7 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
             &mut provisioning_profiles,
             &special,
             &team,
+            &self.extra_entitlements,
             progress_callback,
         )
         .await

@@ -23,6 +23,10 @@ pub async fn sign<F, Fut>(
     all_profiles: &mut Vec<(String, Profile, Dictionary)>,
     special: &Option<SpecialApp>,
     team: &DeveloperTeam,
+    // SideKick (M4.4): validated extra entitlements (incl. the forced
+    // `get-task-allow`) merged over the profile entitlements, main app and
+    // every extension bundle alike. `None` keeps upstream behaviour.
+    extra_entitlements: &Option<Dictionary>,
     progress_callback: Option<F>,
 ) -> Result<(), Report>
 where
@@ -42,6 +46,18 @@ where
     }
 
     let mut entitlements = profile.entitlements().clone();
+    // SideKick (M4.4): overlay the extra entitlements on the main app and on
+    // every extension bundle (they sign with their own profile entitlements).
+    if let Some(extra) = extra_entitlements {
+        for (key, value) in extra {
+            entitlements.insert(key.clone(), value.clone());
+        }
+        for (_, _, bundle_entitlements) in all_profiles.iter_mut() {
+            for (key, value) in extra {
+                bundle_entitlements.insert(key.clone(), value.clone());
+            }
+        }
+    }
     if matches!(
         special,
         Some(SpecialApp::SideStoreLc) | Some(SpecialApp::LiveContainer)

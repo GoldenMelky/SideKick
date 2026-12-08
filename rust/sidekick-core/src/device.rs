@@ -14,7 +14,7 @@ use idevice::pairing_file::PairingFile;
 use idevice::services::amfi::AmfiClient;
 use idevice::services::lockdown::LockdownClient;
 use idevice::Idevice;
-use sidekick_usbmux::{MuxDevice, UsbEndpoints};
+use sidekick_usbmux::{MuxDevice, MuxHandle, UsbEndpoints};
 use tokio::io::AsyncWriteExt;
 
 use crate::canonical_pair;
@@ -624,6 +624,25 @@ impl DeviceHandle {
     pub fn is_paired(&self) -> bool {
         let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         guard.paired && !guard.closed
+    }
+
+    /// M4.4: everything the sign+install flow needs from the device side,
+    /// taken under a short lock: a cloneable mux handle, the UDID and the
+    /// pairing dir. The (long) install flow then runs WITHOUT holding this
+    /// mutex, so the UI can still query the device state meanwhile.
+    pub(crate) fn mux_session(&self) -> Result<(MuxHandle, String, PathBuf), SidekickError> {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.closed {
+            return Err(SidekickError::UsbError);
+        }
+        if !guard.paired {
+            return Err(SidekickError::NotPaired);
+        }
+        Ok((
+            guard.mux.handle(),
+            guard.udid.clone(),
+            guard.pairing_dir.clone(),
+        ))
     }
 
     /// Asks the device to show the "Developer Mode" settings option.

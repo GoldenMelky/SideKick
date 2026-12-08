@@ -61,6 +61,28 @@ namespace sidekick {
     [Throws=SidekickError]
     void apple_logout(string storage_dir);
 
+    /// Signs an IPA for the signed-in Apple account WITHOUT installing it
+    /// (M4.4). Blocking: call from `Dispatchers.IO`, never the main thread.
+    ///
+    /// Rebuilds the account from `session_blob` (the blob from `apple_login`),
+    /// registers the app id / provisioning profile on the developer portal
+    /// and returns the path to the signed `.app` bundle directory (the Kotlin
+    /// side zips it into a `.ipa` for export). `extra_entitlements` is a
+    /// plist/XML dictionary merged over the profile entitlements (validated,
+    /// never trusted blindly); `get-task-allow` is forced true. Progress is
+    /// reported through `progress` on the calling thread; `vault` backs the
+    /// Keystore-encrypted storage of the code-signing private key.
+    [Throws=SidekickError]
+    string sign_only_app(
+        bytes session_blob,
+        string anisette_url,
+        string storage_dir,
+        string ipa_path,
+        string extra_entitlements,
+        InstallProgressBridge progress,
+        VaultBridge vault
+    );
+
     /// Parses an IPA: display name, bundle id, version, build, minimum iOS
     /// version, size and the largest bundled icon converted to a standard
     /// PNG (empty when the app only has `Assets.car` icons). Read-only.
@@ -182,6 +204,29 @@ interface DeviceHandle {
     [Throws=SidekickError]
     void set_wifi_sync(boolean enable);
 
+    /// Signs an IPA for the signed-in Apple account and installs it on THIS
+    /// device (M4.4). Blocking: call from `Dispatchers.IO`, never the main
+    /// thread. Requires a paired session.
+    ///
+    /// Flow: rebuild the account from `session_blob` -> developer session ->
+    /// register the device -> certificate identity (revoking the oldest cert
+    /// when the free-account limit is hit) -> register app id + provisioning
+    /// profile -> sign (with `extra_entitlements` merged over the profile
+    /// entitlements, `get-task-allow` forced true) -> upload via AFC to
+    /// PublicStaging and install via installation_proxy. Progress (0-100 per
+    /// step) is reported through `progress` on the calling thread; `vault`
+    /// backs the Keystore-encrypted storage of the code-signing private key.
+    [Throws=SidekickError]
+    void install_app(
+        bytes session_blob,
+        string anisette_url,
+        string storage_dir,
+        string ipa_path,
+        string extra_entitlements,
+        InstallProgressBridge progress,
+        VaultBridge vault
+    );
+
     /// Tears down the lockdown connection and stops the mux read thread.
     /// Idempotent.
     ///
@@ -217,6 +262,32 @@ callback interface TwoFactorBridge {
 callback interface VaultBridge {
     string? vault_read(string key);
     boolean vault_write(string key, string value);
+};
+
+/// One step of the sign+install pipeline (M4.4), in execution order.
+enum InstallStep {
+    /// Rebuilding the Apple account from the session blob.
+    "AppleLogin",
+    /// Retrieving (or creating) the code-signing certificate.
+    "Certificate",
+    /// Registering the app id (+ app groups) on the developer portal.
+    "AppId",
+    /// Downloading the team provisioning profile.
+    "Provisioning",
+    /// Code-signing the extracted bundle.
+    "Signing",
+    /// Uploading the signed bundle to the device (AFC, PublicStaging).
+    "Upload",
+    /// Installing on the device (installation_proxy).
+    "Installation",
+};
+
+/// Invoked on the FFI thread during `sign_only_app` / `install_app` with the
+/// step being executed and its progress (0-100). The Kotlin implementation
+/// MUST NEVER throw (JNA callback exceptions do not propagate): catch
+/// everything inside the callback.
+callback interface InstallProgressBridge {
+    void on_progress(InstallStep step, i32 percent);
 };
 
 /// Everything the UI needs about a signed-in Apple account. Every value

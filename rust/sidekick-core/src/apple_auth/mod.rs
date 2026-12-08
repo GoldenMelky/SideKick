@@ -38,7 +38,7 @@ use crate::apple_auth::storage::{clear_state_dir, FileStorage};
 use crate::errors::{map_isideload_report, SidekickError};
 
 mod account_info;
-mod session_blob;
+pub(crate) mod session_blob;
 mod storage;
 #[cfg(test)]
 mod tls_roots;
@@ -70,7 +70,7 @@ static AUTH_LOCK: Mutex<()> = Mutex::new(());
 /// exclusivity).
 static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 
-fn runtime() -> &'static tokio::runtime::Runtime {
+pub(crate) fn runtime() -> &'static tokio::runtime::Runtime {
     RUNTIME.get_or_init(|| {
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -82,7 +82,7 @@ fn runtime() -> &'static tokio::runtime::Runtime {
 /// Locks [`AUTH_LOCK`], recovering from a poisoned lock (a panic inside
 /// isideload must not wedge every later call: the runtime and the TLS setup
 /// remain valid after the unwound call).
-fn lock_auth() -> MutexGuard<'static, ()> {
+pub(crate) fn lock_auth() -> MutexGuard<'static, ()> {
     AUTH_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
@@ -101,7 +101,7 @@ fn lock_auth() -> MutexGuard<'static, ()> {
 /// own rustls config (see the vendored `isideload::http`).
 static TLS_INIT: OnceLock<Result<(), Report>> = OnceLock::new();
 
-fn init_tls() -> Result<(), SidekickError> {
+pub(crate) fn init_tls() -> Result<(), SidekickError> {
     let result = TLS_INIT.get_or_init(|| -> Result<(), Report> {
         // The deprecation is informational: ring has no post-quantum KEX,
         // Apple's endpoints do not require it, and switching to aws-lc-rs
@@ -186,7 +186,7 @@ const ANISETTE_USER_AGENT: &str = "akd/1.0 CFNetwork/3896.200.61 Darwin/27.2.0";
 
 /// Builds the anisette provider + storage for one flow. The provider keeps
 /// its state in `storage_dir` (files 0600; encrypted at rest in M6).
-fn anisette_provider(
+pub(crate) fn anisette_provider(
     anisette_url: &str,
     storage_dir: &str,
 ) -> Result<RemoteV3AnisetteProvider, Report> {

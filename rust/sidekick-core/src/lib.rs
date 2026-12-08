@@ -10,14 +10,12 @@ mod apple_auth;
 mod canonical_pair;
 mod device;
 mod errors;
+// Sign + install pipeline (M4.4): `sign_only_app` + `DeviceHandle::install_app`.
+mod install;
 mod ipa;
 mod model_names;
-// Wired into the install flow in M4.4; allow(dead_code) until then.
-#[allow(dead_code)]
 mod mux_provider;
 mod pairing;
-// Wired into the install flow in M4.4; allow(dead_code) until then.
-#[allow(dead_code)]
 mod vault;
 
 use sidekick_usbmux::UsbEndpoints;
@@ -40,6 +38,13 @@ pub use crate::apple_auth::{
 // The vault bridge trait (M4.3): the scaffolding references `VaultBridge` by
 // name from the crate root, exactly like `TwoFactorBridge`.
 pub use crate::vault::VaultBridge;
+
+// Install surface (M4.4): the scaffolding calls `sign_only_app` and
+// `DeviceHandle::install_app` by bare name and references the
+// `InstallProgressBridge` trait and the `InstallStep` enum by name — all
+// resolved at the crate root (the UDL enums are placeholders consumed by
+// the derive, exactly like `SidekickError`).
+pub use crate::install::{InstallProgressBridge, InstallStep, sign_only_app};
 
 // IPA library (M3): `IpaInfo`/`IpaEditSpec` and the two operations are
 // referenced by the scaffolding from the crate root.
