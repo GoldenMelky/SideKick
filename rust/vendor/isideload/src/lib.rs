@@ -7,6 +7,9 @@ use rootcause::{
 pub mod anisette;
 pub mod auth;
 pub mod dev;
+// SideKick patch (vendored copy): shared rustls backend (webpki-roots +
+// bundled Apple Root CA) for every isideload HTTP client. See src/http.rs.
+pub mod http;
 pub mod sideload;
 pub mod util;
 

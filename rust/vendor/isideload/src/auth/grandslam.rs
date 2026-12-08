@@ -2,10 +2,6 @@ use super::middleware::WasmProxyMiddleware;
 use plist::Dictionary;
 use plist_macro::plist_to_xml_string;
 use plist_macro::pretty_print_dictionary;
-// SideKick patch (vendored copy): the bundled Apple root is only used on
-// non-Android, non-wasm targets (see build_reqwest_client below).
-#[cfg(all(not(feature = "wasm"), not(target_os = "android")))]
-use reqwest::Certificate;
 use reqwest::{
     ClientBuilder,
     header::{HeaderMap, HeaderValue},
@@ -15,9 +11,9 @@ use rootcause::prelude::*;
 use tracing::debug;
 use tracing::warn;
 
-// SideKick patch (vendored copy): see the note on the `Certificate` import.
-#[cfg(all(not(feature = "wasm"), not(target_os = "android")))]
-use crate::sideload::cert_identity::APPLE_ROOT;
+// SideKick patch (vendored copy): the TLS backend lives in `crate::http`
+// (webpki-roots + bundled Apple Root CA; see that module for why the
+// platform verifier cannot be used on Android).
 use crate::{SideloadError, anisette::AnisetteClientInfo, util::plist::PlistDataExtract};
 
 const URL_BAG: &str = "https://gsa.apple.com/grandslam/GsService2/lookup";
@@ -52,7 +48,7 @@ impl GrandSlam {
     /// Fetch the URL bag from GrandSlam and cache it
     pub async fn fetch_url_bag(
         client: &reqwest_middleware::ClientWithMiddleware,
-        mut base_headers: HeaderMap,
+        base_headers: HeaderMap,
     ) -> Result<Dictionary, Report> {
         debug!("Fetching URL bag from GrandSlam");
         let resp = client
@@ -247,23 +243,17 @@ impl GrandSlam {
         #[cfg(feature = "wasm")] _debug: bool,
         proxy_url: Option<String>,
     ) -> Result<reqwest_middleware::ClientWithMiddleware, Report> {
-        // SideKick patch (vendored copy): on Android, reqwest 0.13 returns
-        // Err("rustls-platform-verifier could not load extra certs") as soon
-        // as any root certificate is added, because the platform verifier
-        // cannot merge extra roots into the system trust store. Skip the
-        // bundled Apple root on Android and rely on the system trust store
-        // (initialized from JNI via rustls_platform_verifier::android::init).
-        // Every other platform keeps the original additive behavior.
-        #[cfg(all(not(feature = "wasm"), not(target_os = "android")))]
-        let cert = Certificate::from_der(APPLE_ROOT)?;
+        // SideKick patch (vendored copy): install the app's own rustls
+        // ClientConfig (crate::http). Upstream added the bundled Apple root
+        // with `add_root_certificate`, which reqwest 0.13 refuses on Android
+        // with the platform verifier ("could not load extra certs") — and
+        // without that root gsa.apple.com fails with UnknownIssuer.
         #[cfg(not(feature = "wasm"))]
         let client_builder = ClientBuilder::new()
             .http1_title_case_headers()
-            .danger_accept_invalid_certs(debug)
-            .connection_verbose(debug);
+            .connection_verbose(debug)
+            .tls_backend_preconfigured(crate::http::tls_client_config(debug)?);
         // .pool_max_idle_per_host(0)
-        #[cfg(all(not(feature = "wasm"), not(target_os = "android")))]
-        let client_builder = client_builder.add_root_certificate(cert);
         #[cfg(not(feature = "wasm"))]
         let client = client_builder.build()?;
         #[cfg(feature = "wasm")]

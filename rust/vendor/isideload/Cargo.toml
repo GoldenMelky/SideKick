@@ -1,8 +1,9 @@
 # VENDORED + PATCHED COPY of isideload 0.5.2 (from crates.io).
 # Do not edit by hand except for the SideKick patches, documented in
-# docs/PROGRESS.md. Patch applied in src/auth/grandslam.rs: skip the bundled
-# Apple root certificate on Android (reqwest 0.13 + rustls platform verifier
-# refuse extra roots there). Manifest taken from the registry's
+# docs/PROGRESS.md. Patches: (1) every HTTP client (GrandSlam, anisette) uses
+# the rustls config built in src/http.rs — Mozilla roots + bundled Apple Root
+# CA — instead of reqwest's platform verifier; (2) `mut` dropped from an
+# unused binding in auth/grandslam.rs. Manifest taken from the registry's
 # Cargo.toml.orig; the `readme` key was dropped because the registry-relative
 # path does not exist in this layout.
 [package]
@@ -69,6 +70,10 @@ ws_stream_wasm = { version = "0.7.5", optional = true}
 web-time = "1"
 x509-cert = "0.2.5"
 apple-codesign-quick = "0.1.0"
+# SideKick patch (vendored copy): TLS backend for every HTTP client (see
+# src/http.rs). Mozilla's trust anchors; the Apple Root CA is added from the
+# bundled asset.
+webpki-roots = "1"
 
 
 # There is a bug in rustls-platform-verifier that causes an invalid certificate error with apple's root cert.

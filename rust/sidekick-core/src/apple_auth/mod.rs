@@ -12,12 +12,15 @@
 //! synchronously on the same FFI thread, because the current-thread runtime
 //! is driven by `block_on` on that thread) and removed on exit.
 //!
-//! Android TLS: reqwest is built with `rustls-no-provider` (isideload), so a
-//! global ring crypto provider must be installed before the first client is
-//! built, and `rustls-platform-verifier` must be initialized from JNI (the
-//! `tls_bootstrap` module / the Kotlin `TlsBootstrap`) before the first
-//! handshake. The first half is handled by [`init_tls`], the second by the
-//! Kotlin side.
+//! Android TLS: every rustls entry point needs a process-wide crypto
+//! provider before the first `ClientConfig::builder()` call (isideload's
+//! reqwest is built with `rustls-no-provider`, and idevice's lockdown
+//! sessions use the default provider too), so [`init_tls`] installs ring
+//! once. isideload's own HTTP clients do NOT use the platform verifier: the
+//! vendored `isideload::http` module builds their rustls config itself
+//! (webpki-roots + bundled Apple Root CA) and installs it with
+//! `tls_backend_preconfigured` — see that module for the on-device findings
+//! that ruled out `rustls-platform-verifier` (2026-12-08).
 
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
@@ -34,12 +37,11 @@ pub use account_info::AppleAccountInfo;
 use crate::apple_auth::storage::{clear_state_dir, FileStorage};
 use crate::errors::{map_isideload_report, SidekickError};
 
-#[cfg(target_os = "android")]
-mod tls_bootstrap;
-
 mod account_info;
 mod session_blob;
 mod storage;
+#[cfg(test)]
+mod tls_roots;
 
 /// The two-factor bridge, hand-written because uniffi 0.33 UDL mode does NOT
 /// generate the trait definition for a `callback interface` (the scaffolding
@@ -94,12 +96,9 @@ fn lock_auth() -> MutexGuard<'static, ()> {
 ///
 /// `install_default` is idempotent (Err = already installed); the whole
 /// result is cached in the OnceLock (a failed bootstrap stays failed: hook
-/// installation failures are not retryable in practice). On Android the
-/// platform certificate verifier is initialized separately from JNI
-/// (`tls_bootstrap` / Kotlin `TlsBootstrap.nativeInit`) — Kotlin MUST call
-/// it before the first auth call; without it the first reqwest handshake
-/// panics inside rustls-platform-verifier ("Expect rustls-platform-verifier
-/// to be initialized").
+/// installation failures are not retryable in practice). The platform
+/// certificate verifier is NOT used: isideload's HTTP clients install their
+/// own rustls config (see the vendored `isideload::http`).
 static TLS_INIT: OnceLock<Result<(), Report>> = OnceLock::new();
 
 fn init_tls() -> Result<(), SidekickError> {
@@ -167,6 +166,15 @@ fn two_factor_bridge_callback(
     std::future::ready(Ok(response))
 }
 
+/// Normalizes a user-entered anisette base URL. The provider appends
+/// `/v3/...` to the base, so a trailing slash becomes a double slash and the
+/// server answers 404 / refuses the route (reported on device, 2026-12-08:
+/// `https://ani.sidestore.io//v3/client_info`). Trim surrounding whitespace
+/// and every trailing slash.
+fn normalize_anisette_url(raw: &str) -> String {
+    raw.trim().trim_end_matches('/').to_string()
+}
+
 /// Builds the anisette provider + storage for one flow. The provider keeps
 /// its state in `storage_dir` (files 0600; encrypted at rest in M6).
 fn anisette_provider(
@@ -177,7 +185,11 @@ fn anisette_provider(
     // The serial number is inert in RemoteV3AnisetteProvider (stored, but no
     // request path reads it — verified in the vendored source); SideKick has
     // no device serial at login time, so an empty string is honest.
-    RemoteV3AnisetteProvider::new(anisette_url, Box::new(storage), String::new())
+    RemoteV3AnisetteProvider::new(
+        &normalize_anisette_url(anisette_url),
+        Box::new(storage),
+        String::new(),
+    )
 }
 
 /// Login + enrichment as one async flow (single `block_on`, single lock
@@ -282,14 +294,12 @@ pub fn apple_test_anisette(url: String) -> Result<(), SidekickError> {
 
     init_tls()?;
     let _guard = lock_auth();
+    let url = normalize_anisette_url(&url);
 
     runtime()
         .block_on(async {
-            let provider = RemoteV3AnisetteProvider::new(
-                &url,
-                Box::new(InMemoryStorage::new()),
-                String::new(),
-            )?;
+            let provider =
+                RemoteV3AnisetteProvider::new(&url, Box::new(InMemoryStorage::new()), String::new())?;
             provider.get_client_info().await?;
             Ok(())
         })

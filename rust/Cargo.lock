@@ -1739,6 +1739,7 @@ dependencies = [
  "urlencoding",
  "uuid",
  "web-time",
+ "webpki-roots 1.0.12",
  "x509-cert 0.2.5",
  "zip",
 ]
@@ -2985,7 +2986,6 @@ dependencies = [
  "android_logger",
  "idevice",
  "isideload",
- "jni",
  "libc",
  "log",
  "plist",
@@ -2995,7 +2995,6 @@ dependencies = [
  "rsa",
  "rustls",
  "rustls-pki-types",
- "rustls-platform-verifier",
  "serde",
  "sha2 0.10.9",
  "sidekick-usbmux",

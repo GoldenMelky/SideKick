@@ -74,13 +74,19 @@ impl RemoteV3AnisetteProvider {
         if let Some(websocket_proxy) = websocket_proxy {
             use crate::auth::middleware::WasmProxyMiddleware;
 
-            let client = ClientBuilder::new().build()?;
+            // SideKick patch (vendored copy): see crate::http.
+            let client = ClientBuilder::new()
+                .tls_backend_preconfigured(crate::http::tls_client_config(false)?)
+                .build()?;
 
             Ok(MwClientBuilder::new(client)
                 .with(WasmProxyMiddleware::new(websocket_proxy))
                 .build())
         } else {
-            let client = ClientBuilder::new().build()?;
+            // SideKick patch (vendored copy): see crate::http.
+            let client = ClientBuilder::new()
+                .tls_backend_preconfigured(crate::http::tls_client_config(false)?)
+                .build()?;
 
             Ok(MwClientBuilder::new(client).build())
         }

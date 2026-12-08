@@ -16,7 +16,8 @@ sidekick-usbmux = { path = "../sidekick-usbmux" }
 idevice = { version = "0.1.68", default-features = false, features = ["ring", "pair", "amfi"] }
 # Apple auth (M2): SRP/GrandSlam login, anisette, developer APIs. Uses the
 # VENDORED + PATCHED copy via [patch.crates-io] in the workspace manifest
-# (Android cannot add extra root certs on top of the platform verifier).
+# (its HTTP clients install a rustls config built from webpki-roots + the
+# bundled Apple root; see vendor/isideload/src/http.rs).
 # `install` is required: isideload's lib.rs imports idevice unconditionally
 # and `install` is the feature that enables it (its extra idevice features —
 # afc, installation_proxy, remote_pairing, rsd — unify with ours and are
@@ -57,15 +58,6 @@ rustls-pki-types = "1"
 
 [target.'cfg(target_os = "android")'.dependencies]
 android_logger = "0.15"
-# Android TLS bootstrap: reqwest (rustls-no-provider) delegates chain
-# verification to the Android system trust store through this crate, which
-# must be initialized from JNI before the first handshake (see
-# src/apple_auth/tls_bootstrap.rs). Unifies with the version reqwest pulls
-# in (>=0.6, <0.8).
-rustls-platform-verifier = "0.7"
-# Safe JNI wrappers for the platform-verifier init export. rpv 0.7 depends
-# on the same version on Android.
-jni = "0.22"
 
 [dev-dependencies]
 # Same version idevice resolves to (unified by cargo); used only to build
