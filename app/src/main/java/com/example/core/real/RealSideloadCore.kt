@@ -4,6 +4,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.net.Uri
@@ -11,6 +13,7 @@ import android.os.Build
 import android.util.Log
 import com.example.core.AccountType
 import com.example.core.AppleAccount
+import com.example.core.AppStatus
 import com.example.core.ConnectionType
 import com.example.core.Device
 import com.example.core.IpaApp
@@ -28,6 +31,7 @@ import com.example.core.real.uniffi.AppleAccountInfo
 import com.example.core.real.uniffi.DeviceHandle
 import com.example.core.real.uniffi.DeviceInfo
 import com.example.core.real.uniffi.InternalException
+import com.example.core.real.uniffi.IpaEditSpec
 import com.example.core.real.uniffi.SidekickException
 import com.example.core.real.uniffi.TwoFactorBridge
 import com.example.core.real.uniffi.appleLogin
@@ -35,6 +39,8 @@ import com.example.core.real.uniffi.appleLogout
 import com.example.core.real.uniffi.appleRestoreSession
 import com.example.core.real.uniffi.appleTestAnisette
 import com.example.core.real.uniffi.coreVersion
+import com.example.core.real.uniffi.ipaEdit
+import com.example.core.real.uniffi.ipaParse
 import com.example.core.real.uniffi.openDevice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -48,8 +54,15 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * The real core: iOS devices over USB via the Rust sidekick-core crate
@@ -91,6 +104,14 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
     private val appleDir: File =
         File(appContext.filesDir, "apple").apply { mkdirs() }
 
+    /**
+     * IPA library: one directory per app (`original.ipa`, optional
+     * `edited.ipa`, `icon.png`, optional `custom_icon.png`) plus
+     * `library.json` with the contract metadata.
+     */
+    private val ipaRoot: File =
+        File(appContext.filesDir, "ipas").apply { mkdirs() }
+
     /** The Apple session blob, encrypted at rest (Keystore AES-GCM). */
     private val sessionVault = SessionVault(appContext)
 
@@ -102,7 +123,8 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
     private val _devices = MutableStateFlow<List<Device>>(emptyList())
     override val devices: Flow<List<Device>> = _devices.asStateFlow()
 
-    override val apps: StateFlow<List<IpaApp>> = MutableStateFlow(emptyList())
+    private val _apps = MutableStateFlow<List<IpaApp>>(emptyList())
+    override val apps: StateFlow<List<IpaApp>> = _apps.asStateFlow()
 
     private val _account = MutableStateFlow<AppleAccount?>(null)
     override val account: StateFlow<AppleAccount?> = _account.asStateFlow()
@@ -161,6 +183,7 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
         // proves the native library loads and the FFI pipeline works, then
         // the saved Apple session is restored if present.
         scope.launch {
+            loadLibrary()
             try {
                 Log.i(TAG, "sidekick-core versione: ${coreVersion()}")
             } catch (t: Throwable) {
@@ -454,9 +477,365 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
 
     private fun <T> notImplemented(): Result<T> = failure("Non ancora implementato")
 
-    override suspend fun importIpa(uri: Uri): Result<IpaApp> = notImplemented()
+    // ---- M3 real actions: IPA library ----
 
-    override suspend fun editIpa(id: String, edits: IpaEdits): Result<IpaApp> = notImplemented()
+    override suspend fun importIpa(uri: Uri): Result<IpaApp> = withContext(Dispatchers.IO) {
+        val id = "app-" + UUID.randomUUID().toString().replace("-", "").take(8)
+        val dir = appDir(id)
+        if (!dir.exists() && !dir.mkdirs()) {
+            return@withContext failure("Impossibile creare lo spazio per l'IPA.")
+        }
+        val original = File(dir, "original.ipa")
+        val staged = File(dir, "original.ipa.tmp")
+        try {
+            // Copy the picked document into app-private storage: the content
+            // URI permission is transient and must not be needed later.
+            val input = appContext.contentResolver.openInputStream(uri)
+                ?: run {
+                    dir.deleteRecursively()
+                    return@withContext failure("Impossibile leggere il file IPA selezionato.")
+                }
+            input.use { source ->
+                staged.outputStream().use { target ->
+                    source.copyTo(target, COPY_BUFFER_BYTES)
+                }
+            }
+            if (staged.length() == 0L) {
+                dir.deleteRecursively()
+                return@withContext failure("Il file IPA selezionato è vuoto.")
+            }
+            replaceFile(staged, original)
+            val info = ipaParse(original.path)
+            val iconFile = File(dir, "icon.png")
+            if (info.iconPng.isNotEmpty()) {
+                iconFile.writeBytes(info.iconPng)
+            }
+            val app = IpaApp(
+                id = id,
+                displayName = info.displayName,
+                bundleId = info.bundleId,
+                originalBundleId = info.bundleId,
+                version = info.version,
+                buildNumber = info.buildNumber,
+                sizeMb = bytesToMb(info.sizeBytes.toLong()),
+                status = AppStatus.UNSIGNED,
+                isActive = false,
+                daysRemaining = null,
+                hoursRemaining = null,
+                minIosVersion = info.minIosVersion,
+                iconUri = iconFile.takeIf { it.isFile }?.let { Uri.fromFile(it) },
+                iconAccentIndex = _apps.value.size % ACCENT_COUNT
+            )
+            saveLibrary(listOf(app) + _apps.value)
+            Log.i(TAG, "IPA importata: ${app.bundleId} (${app.sizeMb} MB)")
+            Result.success(app)
+        } catch (e: SidekickException) {
+            dir.deleteRecursively()
+            Log.w(TAG, "import IPA fallito: ${e.italianMessage()}")
+            failure(
+                if (e is SidekickException.IpaException) {
+                    "Il file selezionato non è un IPA valido."
+                } else {
+                    e.italianMessage()
+                }
+            )
+        } catch (e: InternalException) {
+            dir.deleteRecursively()
+            Log.e(TAG, "panic del core durante l'importazione IPA", e)
+            failure("Errore interno del core. Riprova.")
+        } catch (t: Throwable) {
+            dir.deleteRecursively()
+            Log.e(TAG, "importazione IPA fallita", t)
+            failure("Impossibile importare il file IPA.")
+        }
+    }
+
+    override suspend fun editIpa(id: String, edits: IpaEdits): Result<IpaApp> =
+        withContext(Dispatchers.IO) {
+            val current = _apps.value.find { it.id == id }
+                ?: return@withContext failure("App non trovata nella libreria.")
+            val dir = appDir(id)
+            val original = File(dir, "original.ipa")
+            if (!original.isFile) {
+                return@withContext failure(
+                    "File IPA originale mancante: rimuovi l'app e reimportala."
+                )
+            }
+
+            val displayName = edits.displayName.trim()
+            if (displayName.isEmpty()) {
+                return@withContext failure("Il nome visualizzato non può essere vuoto.")
+            }
+            if (!edits.autoGenerateBundleId && !isValidBundleId(edits.bundleId.trim())) {
+                return@withContext failure(
+                    "Bundle ID non valido: usa lettere, numeri, punti e trattini (es. com.esempio.app)."
+                )
+            }
+            val teamId = _account.value?.teamId.orEmpty()
+            if (edits.autoGenerateBundleId && teamId.isBlank()) {
+                return@withContext failure(
+                    "Accedi con l'Apple ID per generare automaticamente il Bundle ID."
+                )
+            }
+
+            val iconUri = edits.iconUri
+            val iconTmp = File(dir, "custom_icon.png.tmp")
+            if (iconUri != null && !prepareIcon(iconUri, iconTmp)) {
+                iconTmp.delete()
+                return@withContext failure(
+                    "Immagine icona non valida: scegli un'immagine PNG o JPEG."
+                )
+            }
+
+            val outputTmp = File(dir, "edited.ipa.tmp")
+            val output = File(dir, "edited.ipa")
+            try {
+                val spec = IpaEditSpec(
+                    displayName = displayName,
+                    bundleId = edits.bundleId.trim(),
+                    autoGenerateBundleId = edits.autoGenerateBundleId,
+                    teamId = teamId,
+                    version = edits.version.trim(),
+                    buildNumber = edits.buildNumber.trim(),
+                    minIosVersion = edits.minIosVersion.trim(),
+                    removeExtensions = edits.removeExtensions,
+                    removeDeviceLimit = edits.removeDeviceLimit,
+                    enableFileSharing = edits.enableFileSharing,
+                    forceDebugMode = edits.forceDebugMode,
+                    extraEntitlements = edits.extraEntitlements.trim()
+                )
+                val info = ipaEdit(
+                    original.path,
+                    outputTmp.path,
+                    if (iconUri != null) iconTmp.path else "",
+                    spec
+                )
+                replaceFile(outputTmp, output)
+                val customIcon = File(dir, "custom_icon.png")
+                if (iconUri != null) {
+                    replaceFile(iconTmp, customIcon)
+                } else {
+                    customIcon.delete()
+                }
+                val originalIcon = File(dir, "icon.png")
+                val updated = current.copy(
+                    displayName = info.displayName,
+                    bundleId = info.bundleId,
+                    version = info.version,
+                    buildNumber = info.buildNumber,
+                    sizeMb = bytesToMb(info.sizeBytes.toLong()),
+                    minIosVersion = info.minIosVersion,
+                    iconUri = when {
+                        iconUri != null -> Uri.fromFile(customIcon)
+                        originalIcon.isFile -> Uri.fromFile(originalIcon)
+                        else -> null
+                    },
+                    removeExtensions = edits.removeExtensions,
+                    removeDeviceLimit = edits.removeDeviceLimit,
+                    enableFileSharing = edits.enableFileSharing,
+                    forceDebugMode = edits.forceDebugMode,
+                    extraEntitlements = edits.extraEntitlements.trim()
+                )
+                saveLibrary(_apps.value.map { if (it.id == id) updated else it })
+                Log.i(TAG, "IPA modificata: ${updated.bundleId} (${updated.sizeMb} MB)")
+                Result.success(updated)
+            } catch (e: SidekickException) {
+                outputTmp.delete()
+                iconTmp.delete()
+                Log.w(TAG, "modifica IPA fallita: ${e.italianMessage()}")
+                failure(
+                    when (e) {
+                        is SidekickException.IpaException ->
+                            "Impossibile applicare le modifiche: controlla Bundle ID ed entitlement."
+                        is SidekickException.IpaIconUnsupported -> e.italianMessage()
+                        else -> e.italianMessage()
+                    }
+                )
+            } catch (e: InternalException) {
+                outputTmp.delete()
+                iconTmp.delete()
+                Log.e(TAG, "panic del core durante la modifica IPA", e)
+                failure("Errore interno del core. Riprova.")
+            } catch (t: Throwable) {
+                outputTmp.delete()
+                iconTmp.delete()
+                Log.e(TAG, "modifica IPA fallita", t)
+                failure("Impossibile applicare le modifiche all'IPA.")
+            }
+        }
+
+    // ---- library persistence ----
+
+    private fun appDir(appId: String): File = File(ipaRoot, appId)
+
+    private fun libraryFile(): File = File(ipaRoot, "library.json")
+
+    /**
+     * Loads the persisted library. Entries whose `original.ipa` disappeared
+     * are dropped (nothing can be recovered from them); a corrupt JSON file
+     * is preserved as `library.json.corrupt` instead of being silently lost.
+     */
+    private fun loadLibrary() {
+        val file = libraryFile()
+        if (!file.isFile) return
+        try {
+            val array = JSONObject(file.readText()).optJSONArray("apps") ?: JSONArray()
+            val loaded = ArrayList<IpaApp>(array.length())
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                val id = obj.optString("id")
+                val dir = appDir(id)
+                if (id.isBlank() || !File(dir, "original.ipa").isFile) {
+                    Log.w(TAG, "voce libreria ignorata: IPA originale mancante")
+                    continue
+                }
+                val icon = when {
+                    File(dir, "custom_icon.png").isFile -> File(dir, "custom_icon.png")
+                    File(dir, "icon.png").isFile -> File(dir, "icon.png")
+                    else -> null
+                }
+                loaded += IpaApp(
+                    id = id,
+                    displayName = obj.optString("displayName"),
+                    bundleId = obj.optString("bundleId"),
+                    originalBundleId = obj.optString("originalBundleId"),
+                    version = obj.optString("version"),
+                    buildNumber = obj.optString("buildNumber"),
+                    sizeMb = obj.optDouble("sizeMb", 0.0).toFloat(),
+                    status = runCatching { AppStatus.valueOf(obj.optString("status")) }
+                        .getOrDefault(AppStatus.UNSIGNED),
+                    isActive = obj.optBoolean("isActive", false),
+                    daysRemaining = if (obj.isNull("daysRemaining")) null else obj.optInt("daysRemaining"),
+                    hoursRemaining = if (obj.isNull("hoursRemaining")) null else obj.optInt("hoursRemaining"),
+                    minIosVersion = obj.optString("minIosVersion"),
+                    iconUri = icon?.let { Uri.fromFile(it) },
+                    iconAccentIndex = obj.optInt("iconAccentIndex", 0),
+                    removeExtensions = obj.optBoolean("removeExtensions", true),
+                    removeDeviceLimit = obj.optBoolean("removeDeviceLimit", false),
+                    enableFileSharing = obj.optBoolean("enableFileSharing", false),
+                    forceDebugMode = obj.optBoolean("forceDebugMode", false),
+                    extraEntitlements = obj.optString("extraEntitlements")
+                )
+            }
+            _apps.value = loaded
+            Log.i(TAG, "libreria IPA caricata: ${loaded.size} app")
+        } catch (t: Throwable) {
+            Log.e(TAG, "lettura libreria IPA fallita (file conservato)", t)
+            runCatching { file.renameTo(File(ipaRoot, "library.json.corrupt")) }
+        }
+    }
+
+    /** Publishes the state, then persists it atomically (tmp + rename). */
+    @Synchronized
+    private fun saveLibrary(apps: List<IpaApp>) {
+        _apps.value = apps
+        persistLibrary(apps)
+    }
+
+    private fun persistLibrary(apps: List<IpaApp>) {
+        try {
+            val array = JSONArray()
+            for (app in apps) {
+                array.put(JSONObject().apply {
+                    put("id", app.id)
+                    put("displayName", app.displayName)
+                    put("bundleId", app.bundleId)
+                    put("originalBundleId", app.originalBundleId)
+                    put("version", app.version)
+                    put("buildNumber", app.buildNumber)
+                    put("sizeMb", app.sizeMb.toDouble())
+                    put("status", app.status.name)
+                    put("isActive", app.isActive)
+                    put("daysRemaining", app.daysRemaining ?: JSONObject.NULL)
+                    put("hoursRemaining", app.hoursRemaining ?: JSONObject.NULL)
+                    put("minIosVersion", app.minIosVersion)
+                    put("iconAccentIndex", app.iconAccentIndex)
+                    put("removeExtensions", app.removeExtensions)
+                    put("removeDeviceLimit", app.removeDeviceLimit)
+                    put("enableFileSharing", app.enableFileSharing)
+                    put("forceDebugMode", app.forceDebugMode)
+                    put("extraEntitlements", app.extraEntitlements)
+                })
+            }
+            val document = JSONObject().put("version", LIBRARY_VERSION).put("apps", array)
+            val tmp = File(ipaRoot, "library.json.tmp")
+            tmp.writeText(document.toString())
+            replaceFile(tmp, libraryFile())
+        } catch (t: Throwable) {
+            Log.e(TAG, "salvataggio libreria IPA fallito", t)
+        }
+    }
+
+    /**
+     * Copies the picked image into a standard PNG (max [MAX_ICON_SIDE] px)
+     * for the IPA icon replacement. The picker grants only transient access,
+     * so the bytes are materialised here.
+     */
+    private fun prepareIcon(uri: Uri, out: File): Boolean {
+        return try {
+            val raw = appContext.contentResolver.openInputStream(uri)
+                ?.use { it.readBytes() }
+                ?: return false
+            if (raw.isEmpty() || raw.size > MAX_ICON_INPUT_BYTES) return false
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false
+
+            var sample = 1
+            while (max(bounds.outWidth, bounds.outHeight) / sample > MAX_ICON_SIDE * 2) {
+                sample *= 2
+            }
+            val decoded = BitmapFactory.decodeByteArray(
+                raw,
+                0,
+                raw.size,
+                BitmapFactory.Options().apply { inSampleSize = sample }
+            ) ?: return false
+            val scale = min(
+                1f,
+                MAX_ICON_SIDE.toFloat() / max(decoded.width, decoded.height).toFloat()
+            )
+            val scaled = if (scale < 1f) {
+                Bitmap.createScaledBitmap(
+                    decoded,
+                    (decoded.width * scale).roundToInt().coerceAtLeast(1),
+                    (decoded.height * scale).roundToInt().coerceAtLeast(1),
+                    true
+                )
+            } else {
+                decoded
+            }
+            FileOutputStream(out).use { scaled.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            if (scaled !== decoded) scaled.recycle()
+            decoded.recycle()
+            out.length() > 0
+        } catch (t: Throwable) {
+            Log.w(TAG, "preparazione icona fallita", t)
+            out.delete()
+            false
+        }
+    }
+
+    /** Atomic-ish replace used for the IPA library files. */
+    private fun replaceFile(source: File, target: File) {
+        if (source.renameTo(target)) return
+        target.delete()
+        if (!source.renameTo(target)) {
+            source.delete()
+            throw java.io.IOException("rename into ${target.name} failed")
+        }
+    }
+
+    private fun bytesToMb(bytes: Long): Float =
+        ((bytes / (1024.0 * 1024.0)) * 10.0).roundToInt() / 10f
+
+    private fun isValidBundleId(value: String): Boolean {
+        if (value.isEmpty() || value.length > 200) return false
+        if (value.startsWith(".") || value.endsWith(".") || value.contains("..")) return false
+        return value.all { c ->
+            c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '.' || c == '-'
+        }
+    }
 
     // ---- M2 real actions: Apple account ----
 
@@ -577,7 +956,25 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
     }
 
     override suspend fun setAppActive(appId: String, active: Boolean): Result<Unit> =
-        notImplemented()
+        withContext(Dispatchers.IO) {
+            val app = _apps.value.find { it.id == appId }
+                ?: return@withContext failure("App non trovata nella libreria.")
+            if (app.isActive == active) return@withContext Result.success(Unit)
+
+            // Free accounts can keep at most 3 apps active. Until an account
+            // is signed in the conservative (free) limit applies.
+            val freeAccount = _account.value?.accountType != AccountType.DEVELOPER
+            if (active && freeAccount && _apps.value.count { it.isActive } >= FREE_ACTIVE_APP_LIMIT) {
+                return@withContext failure(
+                    "Con un account gratuito puoi tenere attive al massimo " +
+                        "$FREE_ACTIVE_APP_LIMIT app. Disattivane una per continuare."
+                )
+            }
+
+            val updated = app.copy(isActive = active)
+            saveLibrary(_apps.value.map { if (it.id == appId) updated else it })
+            Result.success(Unit)
+        }
 
     override fun refreshAll(): Flow<RefreshEvent> = flow {
         // Honest STUB: a single FAILED event so the UI reports it instead of
@@ -621,9 +1018,71 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
 
     override suspend fun signOnlyApp(appId: String): Result<IpaApp> = notImplemented()
 
-    override suspend fun deleteApp(appId: String): Result<Unit> = notImplemented()
+    override suspend fun deleteApp(appId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val app = _apps.value.find { it.id == appId }
+            ?: return@withContext failure("App non trovata nella libreria.")
+        val dir = appDir(app.id)
+        if (dir.canonicalFile.parentFile != ipaRoot.canonicalFile) {
+            return@withContext failure("Percorso dell'app non valido.")
+        }
+        if (!dir.deleteRecursively()) {
+            Log.w(TAG, "cartella IPA non rimossa completamente: ${app.id}")
+        }
+        saveLibrary(_apps.value.filterNot { it.id == appId })
+        Result.success(Unit)
+    }
 
-    override suspend fun resetAppToOriginal(appId: String): Result<IpaApp> = notImplemented()
+    override suspend fun resetAppToOriginal(appId: String): Result<IpaApp> =
+        withContext(Dispatchers.IO) {
+            val current = _apps.value.find { it.id == appId }
+                ?: return@withContext failure("App non trovata nella libreria.")
+            val dir = appDir(appId)
+            val original = File(dir, "original.ipa")
+            if (!original.isFile) {
+                return@withContext failure(
+                    "File IPA originale mancante: rimuovi l'app e reimportala."
+                )
+            }
+            try {
+                // Read the pristine metadata first: if this fails, the edited
+                // build and the user icon stay untouched.
+                val info = ipaParse(original.path)
+                File(dir, "edited.ipa").delete()
+                File(dir, "custom_icon.png").delete()
+                val iconFile = File(dir, "icon.png")
+                if (info.iconPng.isNotEmpty()) {
+                    iconFile.writeBytes(info.iconPng)
+                } else {
+                    iconFile.delete()
+                }
+                val restored = current.copy(
+                    displayName = info.displayName,
+                    bundleId = info.bundleId,
+                    version = info.version,
+                    buildNumber = info.buildNumber,
+                    sizeMb = bytesToMb(info.sizeBytes.toLong()),
+                    minIosVersion = info.minIosVersion,
+                    iconUri = iconFile.takeIf { it.isFile }?.let { Uri.fromFile(it) },
+                    removeExtensions = true,
+                    removeDeviceLimit = false,
+                    enableFileSharing = false,
+                    forceDebugMode = false,
+                    extraEntitlements = ""
+                )
+                saveLibrary(_apps.value.map { if (it.id == appId) restored else it })
+                Log.i(TAG, "IPA ripristinata all'originale: ${restored.bundleId}")
+                Result.success(restored)
+            } catch (e: SidekickException) {
+                Log.w(TAG, "ripristino IPA fallito: ${e.italianMessage()}")
+                failure("Impossibile rileggere l'IPA originale.")
+            } catch (e: InternalException) {
+                Log.e(TAG, "panic del core durante il ripristino IPA", e)
+                failure("Errore interno del core. Riprova.")
+            } catch (t: Throwable) {
+                Log.e(TAG, "ripristino IPA fallito", t)
+                failure("Impossibile ripristinare l'IPA originale.")
+            }
+        }
 
     override suspend fun logout(): Result<Unit> = withContext(Dispatchers.IO) {
         // Kotlin owns the session blob + UI state; Rust clears the local
@@ -664,6 +1123,23 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
     private companion object {
         const val TAG = "SideKickCore"
         const val KEY_ANISETTE_URL = "anisette_url"
+
+        /** SPEC free-account limit: at most 3 active apps. */
+        const val FREE_ACTIVE_APP_LIMIT = 3
+
+        /** The UI has four gradient palettes for icon-less apps. */
+        const val ACCENT_COUNT = 4
+
+        /** Persisted library schema version. */
+        const val LIBRARY_VERSION = 1
+
+        const val COPY_BUFFER_BYTES = 1024 * 1024
+
+        /** Icons larger than this are downscaled before being embedded. */
+        const val MAX_ICON_SIDE = 1024
+
+        /** Refuse absurdly large picker streams instead of buffering them. */
+        const val MAX_ICON_INPUT_BYTES = 32 * 1024 * 1024
 
         /**
          * SPEC default. `https://ani.sidestore.io` can no longer complete
@@ -711,6 +1187,10 @@ private fun SidekickException.italianMessage(): String = when (this) {
         "Nessun account Apple connesso: accedi prima di procedere."
     is SidekickException.AnisetteException ->
         "Servizio anisette non raggiungibile o non valido: controlla l'URL nelle impostazioni e riprova."
+    is SidekickException.IpaException ->
+        "Il file IPA non è valido o è danneggiato."
+    is SidekickException.IpaIconUnsupported ->
+        "L'icona di questa app è compilata in Assets.car: la sostituzione dell'icona non è supportata. Puoi salvare le altre modifiche senza cambiare icona."
     is SidekickException.Internal ->
         "Errore interno del core: consulta i log per i dettagli."
 }
