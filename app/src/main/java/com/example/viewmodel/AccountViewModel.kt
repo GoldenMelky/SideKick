@@ -138,7 +138,7 @@ class AccountViewModel(
             res.onSuccess {
                 core.setAnisetteUrl(url.trim())
                 _anisetteStatus.value = AnisetteTestStatus.SUCCESS
-                _anisetteMsg.value = "Server Anisette v3 operativo (latenza 42ms)"
+                _anisetteMsg.value = "Server Anisette v3 operativo"
             }.onFailure { err ->
                 _anisetteStatus.value = AnisetteTestStatus.FAILED
                 _anisetteMsg.value = err.message ?: "Connessione fallita"

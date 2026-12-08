@@ -774,6 +774,12 @@ User's manual test with `https://ani.iloader.app` and a real free Apple ID:
   cannot provision, see fix 2 above; the new default is `ani.iloader.app`).
 - No `FATAL EXCEPTION` / `Fatal signal`; the `android_logger ... already initialized` line is
   benign repeated-init noise.
+- UI truthfulness (2026-12-08, user-approved): the certificate card now renders the core's
+  honest "no certificate yet" sentinel (0 days + empty date) as `Nessun certificato di
+  sviluppo` instead of `Scadenza certificato: 0 giorni ()`, and uses today/tomorrow/N days with
+  correct Italian plurals; the fabricated `latenza 42ms` is gone from the anisette success
+  message (the contract returns `Result<Unit>`, no latency). No `SideloadCore` signature or
+  Compose structure changes.
 
 **M2 acceptance: PASSED on real hardware.** (M3 not started, awaiting the user's confirmation.)
 

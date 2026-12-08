@@ -200,7 +200,13 @@
     <string name="account_signed_out">Non connesso</string>
     <string name="account_type_free">Gratuito</string>
     <string name="account_type_developer">Sviluppatore</string>
-    <string name="account_cert_expiry">Scadenza certificato: %1$d giorni (%2$s)</string>
+    <string name="account_cert_none">Nessun certificato di sviluppo</string>
+    <string name="account_cert_today">Scade oggi (%1$s)</string>
+    <string name="account_cert_tomorrow">Scade domani (%1$s)</string>
+    <plurals name="account_cert_in_days">
+        <item quantity="one">Scade tra %1$d giorno (%2$s)</item>
+        <item quantity="other">Scade tra %1$d giorni (%2$s)</item>
+    </plurals>
     <string name="account_team_id">Team ID: %1$s</string>
     <string name="account_btn_logout">Esci</string>
     <string name="account_btn_login">Accedi con Apple ID</string>

@@ -59,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -358,6 +359,25 @@ private fun AppleAccountCard(
                     style = MonoCodeStyle,
                     color = MaterialTheme.colorScheme.primary
                 )
+                val certDate = account.certificateExpiryDate
+                val certDays = account.certificateExpiryDays
+                // No development certificate exists before the first signing
+                // (the core reports 0 + empty date, an honest sentinel). Do
+                // not render it as "expired".
+                val certText = when {
+                    certDate.isBlank() -> stringResource(R.string.account_cert_none)
+                    certDays <= 0 -> stringResource(R.string.account_cert_today, certDate)
+                    certDays == 1 -> stringResource(R.string.account_cert_tomorrow, certDate)
+                    else -> pluralStringResource(
+                        R.plurals.account_cert_in_days,
+                        certDays,
+                        certDays,
+                        certDate
+                    )
+                }
+                val certColor =
+                    if (certDate.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant
+                    else if (certDays <= 2) ext.warning else ext.success
                 Surface(
                     shape = MaterialTheme.shapes.small,
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -368,13 +388,9 @@ private fun AppleAccountCard(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = stringResource(
-                                R.string.account_cert_expiry,
-                                account.certificateExpiryDays,
-                                account.certificateExpiryDate
-                            ),
+                            text = certText,
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (account.certificateExpiryDays <= 2) ext.warning else ext.success
+                            color = certColor
                         )
                         Text(
                             text = stringResource(R.string.account_team_id, account.teamId),
@@ -731,7 +747,7 @@ private fun AccountSignedInPreview() {
                     weeklyAppIdsMax = 10
                 ),
                 anisetteStatus = AnisetteTestStatus.SUCCESS,
-                anisetteMessage = "Server Anisette v3 operativo (latenza 42ms)"
+                anisetteMessage = "Server Anisette v3 operativo"
             ),
             onLogin = { _, _ -> },
             onSubmitTwoFactor = {},
