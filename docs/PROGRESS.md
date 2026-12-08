@@ -714,6 +714,49 @@ sites. `init_tls()` stays: it installs the global ring provider required by ever
 - Apple login / HTTPS anisette from the app: **COMPILES-ONLY** — the agent cannot enter the
   user's credentials or tap the UI; the user's retest is the acceptance step.
 
+### Post-M2 fix 2 — anisette provisioning rejected (2026-12-08)
+
+With TLS and the URL fixed, the next on-device login reached Apple but failed during anisette
+provisioning — the request that turns the anisette server's ADI identity into an Apple-trusted
+machine, BEFORE any credential is sent:
+
+```text
+Failed to provision -> Failed to send end provisioning request
+-> Received error response from grandslam
+-> HTTP status client error (401 Unauthorized) for
+   https://gsa.apple.com/grandslam/MidService/finishMachineProvisioning
+```
+
+It reproduced with `https://ani.sidestore.io` AND with the user's local HTTP anisette server;
+`startMachineProvisioning` succeeds and `/v3/client_info` answers 200, so this is not TLS, not
+the URL and not a SideKick request-shape bug. Background: since ~2026-10-12 Apple rejects
+machine provisioning from the Android-ADI based `anisette-v3-server` instances
+(Dadoum/anisette-v3-server#61 — `-80045` on GsService2 init there; here the MidService finish
+step answers 401). It is an Apple-side block, outside the app's control.
+
+**Verified on host, provisioning only, NO credentials** (temporary test using SideKick's own
+provider + `GrandSlam`, not committed):
+
+- `https://ani.sidestore.io` → 401 on `finishMachineProvisioning` (same as the device).
+- `https://ani.iloader.app` (isideload's own default) → provisioning succeeds, tested twice:
+  with the server's client info and with the hardcoded identity below.
+
+**Code fix:** apply the client identity upstream isideload adopted on 2026-12-03 (commit
+`a0742ec`, "the server's [client info] is outdated"): `X-Mme-Client-Info`
+`<MacBookPro17,1> <Mac OS X;27.2.1;26B131> <com.apple.AuthKit/1 (com.apple.akd/1.0)>` and UA
+`akd/1.0 CFNetwork/3896.200.61 Darwin/27.2.0`. SideKick sets it on the login/restore provider
+only; `apple_test_anisette` deliberately keeps the server's value (otherwise the test would stop
+asking the server and always "succeed").
+
+**Default URL:** `https://ani.sidestore.io` still answers `client_info` 200 but can no longer
+provision. Per SPEC ("if dead, report and propose alternatives"), the proposed new default is
+`https://ani.iloader.app` (provisioning VERIFIED above, it is also upstream isideload's default).
+Awaiting the user's approval; meanwhile the URL can be changed in Settings and the change is
+persisted.
+
+Status: provisioning against `ani.iloader.app` **VERIFIED (host)**; Apple login from the app
+still **COMPILES-ONLY** (credentials + 2FA, user's manual test).
+
 ## Open issues
 
 - M2: 2FA binary-contract limitations (documented in `sidekick.udl` + `apple_auth/mod.rs`):
