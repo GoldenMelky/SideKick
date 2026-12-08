@@ -6,6 +6,7 @@
 
 uniffi::include_scaffolding!("sidekick");
 
+mod apple_auth;
 mod canonical_pair;
 mod device;
 mod errors;
@@ -18,6 +19,17 @@ use sidekick_usbmux::UsbEndpoints;
 // above) references `DeviceInfo`, `DeviceHandle` and `SidekickError` by name.
 pub use crate::device::{DeviceInfo, DeviceHandle};
 pub use crate::errors::SidekickError;
+
+// Apple auth surface (M2): the scaffolding references `AppleAccountInfo` and
+// the `TwoFactorBridge` trait by name, and calls the auth functions by bare
+// name — everything resolves at the crate root where `include_scaffolding!`
+// expands. `TwoFactorBridge` is hand-written (uniffi 0.33 UDL mode generates
+// only the vtable + the handler impl against the trait, never the trait
+// itself — verified in uniffi_macros 0.33 `export_for_udl`, keep_input=false).
+pub use crate::apple_auth::{
+    AppleAccountInfo, TwoFactorBridge, apple_login, apple_logout, apple_restore_session,
+    apple_test_anisette,
+};
 
 /// Smoke-test function: proves the Rust -> Kotlin FFI pipeline end to end.
 pub fn core_version() -> String {

@@ -21,6 +21,45 @@ namespace sidekick {
         string pairing_dir,
         string serial_number
     );
+
+    /// Signs in to Apple with an Apple ID and password (SRP / GrandSlam),
+    /// provisioning the anisette session when needed. On success returns
+    /// the account details and an opaque session blob. `anisette_url` is
+    /// the anisette service URL; `storage_dir` is an absolute app-private
+    /// directory where the anisette state is persisted.
+    ///
+    /// Never retries against Apple automatically (lockout risk).
+    [Throws=SidekickError]
+    AppleAccountInfo apple_login(
+        string email,
+        string password,
+        string anisette_url,
+        string storage_dir,
+        TwoFactorBridge bridge
+    );
+
+    /// Restores a previously saved session (the blob from `apple_login`)
+    /// without re-entering the password. Requires network connectivity
+    /// (the session record is enriched from Apple's servers). On any
+    /// failure the account stays signed out and the blob is NOT cleared:
+    /// the user retries or signs in again.
+    [Throws=SidekickError]
+    AppleAccountInfo apple_restore_session(
+        bytes blob,
+        string anisette_url,
+        string storage_dir
+    );
+
+    /// Verifies that the anisette service at `url` is reachable and answers
+    /// with valid client info. Provisions nothing.
+    [Throws=SidekickError]
+    void apple_test_anisette(string url);
+
+    /// Best-effort removal of the local anisette state files in
+    /// `storage_dir`. Never touches the network. Clearing the session blob
+    /// and the UI state is the Kotlin side's job.
+    [Throws=SidekickError]
+    void apple_logout(string storage_dir);
 };
 
 /// Classification of every failure crossing the FFI boundary. Kotlin maps
@@ -44,6 +83,14 @@ enum SidekickError {
     "Timeout",
     /// The operation is not supported by this device / iOS version.
     "Unsupported",
+    /// Apple authentication failed (credentials, 2FA or account lockout).
+    "AuthError",
+    /// A network request to Apple or to the anisette service failed.
+    "NetworkError",
+    /// The operation requires a signed-in Apple account.
+    "NotSignedIn",
+    /// The anisette service failed or is unreachable.
+    "AnisetteError",
     /// Anything else (serialization, filesystem, ...).
     "Internal",
 };
@@ -120,4 +167,44 @@ interface DeviceHandle {
     /// (object destruction) would conflict with a UDL method of the same
     /// name — Kotlin refuses to compile the two `close()` overloads.
     void shutdown();
+};
+
+/// Invoked on the FFI thread when Apple asks for the two-factor
+/// authentication code during login. Return the code the user typed;
+/// an empty string means "cancel".
+///
+/// The Kotlin implementation MUST NEVER throw: JNA callback exceptions
+/// do not propagate cleanly across the FFI boundary, so catch everything
+/// and return "" (cancel).
+callback interface TwoFactorBridge {
+    string on_two_factor();
+};
+
+/// Everything the UI needs about a signed-in Apple account. Every value
+/// is read from Apple's servers (never fabricated); see the field docs
+/// for the documented sentinels.
+dictionary AppleAccountInfo {
+    /// Apple ID email used to sign in.
+    string email;
+    /// Display name ("First Last" from the session record); falls back
+    /// to the email when unavailable.
+    string display_name;
+    /// True when the selected team is a free personal team.
+    boolean is_free_account;
+    /// Team id selected for signing (the free team when several exist).
+    string team_id;
+    /// Days until the active development certificate expires; 0 when no
+    /// certificate exists yet.
+    i32 certificate_expiry_days;
+    /// Expiry date of the active certificate (ISO-8601 UTC); empty
+    /// string when no certificate exists yet.
+    string certificate_expiry_date;
+    /// App IDs registered this week (free-account quota: 10/week).
+    u32 weekly_app_ids_used;
+    /// Weekly App ID quota for free accounts (pinned at 10).
+    u32 weekly_app_ids_max;
+    /// Opaque session blob (binary plist: email + session record). The
+    /// Kotlin side encrypts it at rest with the Android Keystore; Rust
+    /// never sees the password again.
+    bytes session_blob;
 };

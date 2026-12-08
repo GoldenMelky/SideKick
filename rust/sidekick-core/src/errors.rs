@@ -28,6 +28,14 @@ pub enum SidekickError {
     Timeout,
     /// The operation is not supported by this device / iOS version.
     Unsupported,
+    /// Apple authentication failed (credentials, 2FA or account lockout).
+    AuthError,
+    /// A network request to Apple or to the anisette service failed.
+    NetworkError,
+    /// The operation requires a signed-in Apple account.
+    NotSignedIn,
+    /// The anisette service failed or is unreachable.
+    AnisetteError,
     /// Anything else (serialization, filesystem, ...).
     Internal,
 }
@@ -43,6 +51,10 @@ impl std::fmt::Display for SidekickError {
             SidekickError::PasswordProtected => "PasswordProtected",
             SidekickError::Timeout => "Timeout",
             SidekickError::Unsupported => "Unsupported",
+            SidekickError::AuthError => "AuthError",
+            SidekickError::NetworkError => "NetworkError",
+            SidekickError::NotSignedIn => "NotSignedIn",
+            SidekickError::AnisetteError => "AnisetteError",
             SidekickError::Internal => "Internal",
         };
         f.write_str(name)
@@ -50,6 +62,53 @@ impl std::fmt::Display for SidekickError {
 }
 
 impl std::error::Error for SidekickError {}
+
+/// Maps an isideload `rootcause` report (the error type of every Apple
+/// auth/dev/anisette call) to its FFI classification.
+///
+/// Classification order (heuristic, documented in `docs/PROGRESS.md`):
+/// 1. any `SideloadError::AuthWithMessage` context -> [`SidekickError::AuthError`];
+/// 2. the formatted chain mentions "anisette" (case-insensitive) ->
+///    [`SidekickError::AnisetteError`] (isideload wraps every anisette
+///    step in a context containing the word, e.g. "Failed to get anisette
+///    data for login");
+/// 3. any `reqwest::Error` / `reqwest_middleware::Error` context ->
+///    [`SidekickError::NetworkError`];
+/// 4. anything else -> [`SidekickError::Internal`].
+///
+/// Logs the full chain before classifying. Never logs secrets: the chain
+/// contains Apple status codes and transport diagnostics only.
+pub fn map_isideload_report(report: &rootcause::Report) -> SidekickError {
+    let chain = report.to_string();
+    log::warn!("apple auth/dev failure: {chain}");
+
+    let mut is_auth = false;
+    let mut is_network = false;
+    for r in report.iter_reports() {
+        if matches!(
+            r.downcast_current_context::<isideload::SideloadError>(),
+            Some(isideload::SideloadError::AuthWithMessage(..))
+        ) {
+            is_auth = true;
+        }
+        if r.downcast_current_context::<reqwest::Error>().is_some()
+            || r.downcast_current_context::<reqwest_middleware::Error>().is_some()
+        {
+            is_network = true;
+        }
+    }
+
+    if is_auth {
+        return SidekickError::AuthError;
+    }
+    if chain.to_lowercase().contains("anisette") {
+        return SidekickError::AnisetteError;
+    }
+    if is_network {
+        return SidekickError::NetworkError;
+    }
+    SidekickError::Internal
+}
 
 /// Logs an error and its full `source()` chain (the interesting payload of
 /// wrapper errors like `IdeviceError::Socket` lives in the source, not in

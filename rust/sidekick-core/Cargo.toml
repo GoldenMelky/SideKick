@@ -22,12 +22,24 @@ idevice = { version = "0.1.68", default-features = false, features = ["ring", "p
 # afc, installation_proxy, remote_pairing, rsd — unify with ours and are
 # needed by M4 anyway). `keyring-storage` stays off (no DBus on Android).
 isideload = { version = "0.5.2", default-features = false, features = ["install", "tokio-mt"] }
+# Error classification of isideload reports (same version isideload resolves
+# to; cargo unifies). `reqwest`/`reqwest-middleware` are declared ONLY so the
+# error classifier can downcast report contexts to their exact types; with
+# default-features = false they add nothing to the unified feature set
+# (isideload's features stay the only ones enabled).
+rootcause = "0.12"
+reqwest = { version = "0.13", default-features = false }
+reqwest-middleware = "0.5"
+# Own serde structs for the `listTeams` response (account_info.rs): the
+# `memberships` field the free/paid classification needs is dropped by
+# isideload's DeveloperTeam.
+serde = { version = "1", features = ["derive"] }
 # Crypto provider for the rustls-based reqwest clients inside isideload
 # (built with `rustls-no-provider`): without an installed default provider
 # every reqwest::Client::builder().build() panics. Unifies with isideload's
 # own rustls (ring/std/tls12).
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-tokio = { version = "1", features = ["rt", "rt-multi-thread", "io-util", "time"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "io-util", "time", "sync"] }
 libc = "0.2"
 # Same semver range as idevice's `plist` dep so cargo unifies to one version
 # (we hand `plist::Value` to LockdownClient::set_value).
