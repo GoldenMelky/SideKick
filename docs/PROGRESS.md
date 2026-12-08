@@ -757,8 +757,32 @@ persisted.
 Status: provisioning against `ani.iloader.app` **VERIFIED (host)**; Apple login from the app
 still **COMPILES-ONLY** (credentials + 2FA, user's manual test).
 
+### M2 acceptance — login + restore on device (2026-12-08)
+
+User's manual test with `https://ani.iloader.app` and a real free Apple ID:
+
+- Anisette provisioning + SRP login: **VERIFIED on device** — logcat `apple 2FA requested
+  (unknown=false, sms=false, 1 trusted number(s))` after the code was entered, then
+  `developerservices2.apple.com` enrichment, `selected team U25DBX3KZ5 (type
+  Some("Individual"), 1 membership(s)) -> Free`, `login Apple riuscito`.
+- 2FA through the UniFFI callback bridge: **VERIFIED on device** (trusted-device code).
+- Account type/team mapping against real data: **VERIFIED** (free Individual → `FREE`).
+- Session persistence: `files/secure/account.session` created 0600; after `force-stop` +
+  relaunch the app restored it — logcat `sessione Apple ripristinata` — with the same team,
+  using the saved anisette URL. **VERIFIED on device.**
+- Anisette URL used and saved: `https://ani.iloader.app` (the default `ani.sidestore.io`
+  cannot provision, see fix 2 above). The default is still `ani.sidestore.io` pending approval.
+- No `FATAL EXCEPTION` / `Fatal signal`; the `android_logger ... already initialized` line is
+  benign repeated-init noise.
+
+**M2 acceptance: PASSED on real hardware.** (M3 not started, awaiting the user's confirmation.)
+
 ## Open issues
 
+- M2: default anisette URL `https://ani.sidestore.io` can no longer provision (Apple-side 401;
+  `ani.iloader.app` works and was used for acceptance). Proposed default change + stored-value
+  migration: awaiting the user's approval (SPEC says to propose alternatives when the default
+  is dead).
 - M2: 2FA binary-contract limitations (documented in `sidekick.udl` + `apple_auth/mod.rs`):
   `NeedsUnknown2FA` + `SubmitCode` bails; `NeedsExtraStep` bails unless the private `get_pet()`
   succeeds; the contract cannot express SMS/device-number SELECTION (only a code string).
