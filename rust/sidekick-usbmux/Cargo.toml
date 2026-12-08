@@ -4,6 +4,12 @@ version.workspace = true
 edition.workspace = true
 description = "Userspace Apple usbmux multiplexer over a USB device fd (no usbmuxd daemon)"
 
+[features]
+# Test support only (never enabled in the Android cdylib build): exposes
+# MuxHandle::dead_for_test so downstream crates can unit-test consumer code
+# without real USB hardware.
+test-util = []
+
 [dependencies]
 libc = "0.2"
 log = "0.4"

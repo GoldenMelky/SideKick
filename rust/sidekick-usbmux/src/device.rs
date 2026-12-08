@@ -631,6 +631,29 @@ impl std::fmt::Debug for MuxHandle {
     }
 }
 
+/// Test-only constructor, available with the `test-util` feature.
+#[cfg(feature = "test-util")]
+impl MuxHandle {
+    /// A handle to a device that is *not* connected (`alive == false`), with
+    /// no real fd behind it. Any [`MuxHandle::connect`] on it fails immediately
+    /// with `NotConnected` before touching the fd, so consumer code can test
+    /// its error paths on the host without USB hardware.
+    pub fn dead_for_test() -> Self {
+        MuxHandle {
+            inner: std::sync::Arc::new(DeviceInner {
+                io: FdBulkIo::new(-1, UsbEndpoints::apple(0, 0)),
+                write_lock: Mutex::new(()),
+                framing: Framing::V2,
+                mux_tx_seq: AtomicU16::new(1),
+                mux_rx_seq: AtomicU16::new(0xFFFF),
+                connections: Mutex::new(HashMap::new()),
+                next_sport: AtomicU16::new(1),
+                alive: AtomicBool::new(false),
+            }),
+        }
+    }
+}
+
 impl MuxHandle {
     /// Open a TCP-in-mux connection to `dport` (e.g. `62078` for lockdown,
     /// `60106` for AFC, `60110` for installation_proxy).

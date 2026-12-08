@@ -67,6 +67,9 @@ crc32fast = "1"
 android_logger = "0.15"
 
 [dev-dependencies]
+# Test-only seam (feature `test-util`): MuxHandle::dead_for_test lets the
+# MuxProvider tests run on the host without USB hardware.
+sidekick-usbmux = { path = "../sidekick-usbmux", features = ["test-util"] }
 # Same version idevice resolves to (unified by cargo); used only to build
 # dummy pairing records in tests.
 rustls = "0.23"

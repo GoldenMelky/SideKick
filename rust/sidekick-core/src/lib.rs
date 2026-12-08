@@ -12,6 +12,9 @@ mod device;
 mod errors;
 mod ipa;
 mod model_names;
+// Wired into the install flow in M4.4; allow(dead_code) until then.
+#[allow(dead_code)]
+mod mux_provider;
 mod pairing;
 
 use sidekick_usbmux::UsbEndpoints;
