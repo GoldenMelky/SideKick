@@ -13,7 +13,7 @@ uniffi = { version = "0.33", features = ["build"] }
 [dependencies]
 uniffi = "0.33"
 sidekick-usbmux = { path = "../sidekick-usbmux" }
-idevice = { version = "0.1.68", default-features = false, features = ["ring", "pair", "amfi"] }
+idevice = { version = "0.1.68", default-features = false, features = ["ring", "pair", "amfi", "tcp"] }
 # Apple auth (M2): SRP/GrandSlam login, anisette, developer APIs. Uses the
 # VENDORED + PATCHED copy via [patch.crates-io] in the workspace manifest
 # (its HTTP clients install a rustls config built from webpki-roots + the

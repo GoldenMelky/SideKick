@@ -22,6 +22,20 @@ namespace sidekick {
         string serial_number
     );
 
+    /// M5: opens a device over TCP (Wi-Fi syncing, lockdown port 62078).
+    ///
+    /// `ip_address` is the dotted-quad IPv4/IPv6 address as discovered
+    /// (mDNS/NsdManager) or typed manually. The UDID is read from the
+    /// pre-trust lockdown connection and used to look up the stored pairing
+    /// record in `pairing_dir` (same layout as `open_device`: `<udid>.plist`);
+    /// a wireless device must already be paired over USB. Pairing over TCP
+    /// is NOT supported (`pair()` returns Unsupported on a TCP handle).
+    [Throws=SidekickError]
+    DeviceHandle open_device_tcp(
+        string ip_address,
+        string pairing_dir
+    );
+
     /// Signs in to Apple with an Apple ID and password (SRP / GrandSlam),
     /// provisioning the anisette session when needed. On success returns
     /// the account details and an opaque session blob. `anisette_url` is
@@ -136,6 +150,8 @@ enum SidekickError {
     "IpaError",
     /// The app's icons live in `Assets.car`; icon replacement is unsupported.
     "IpaIconUnsupported",
+    /// A caller-supplied argument (e.g. a Wi-Fi IP address) is malformed.
+    "InvalidArgument",
     /// Anything else (serialization, filesystem, ...).
     "Internal",
 };

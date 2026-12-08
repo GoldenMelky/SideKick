@@ -41,6 +41,8 @@ pub enum SidekickError {
     /// The app's icons live in `Assets.car`, so an icon replacement cannot
     /// be applied without compiling an asset catalog.
     IpaIconUnsupported,
+    /// A caller-supplied argument (e.g. a Wi-Fi IP address) is malformed.
+    InvalidArgument,
     /// Anything else (serialization, filesystem, ...).
     Internal,
 }
@@ -62,6 +64,7 @@ impl std::fmt::Display for SidekickError {
             SidekickError::AnisetteError => "AnisetteError",
             SidekickError::IpaError => "IpaError",
             SidekickError::IpaIconUnsupported => "IpaIconUnsupported",
+            SidekickError::InvalidArgument => "InvalidArgument",
             SidekickError::Internal => "Internal",
         };
         f.write_str(name)

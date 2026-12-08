@@ -11,8 +11,9 @@
 //!
 //! Threading: blocking FFI. Apple calls run on the global auth runtime under
 //! [`lock_auth`](crate::apple_auth) (they MUST stay serialized with the rest
-//! of the auth surface); the device side goes through [`MuxProvider`] over
-//! the handle cloned out of [`DeviceHandle::mux_session`] (short lock only).
+//! of the auth surface); the device side goes through [`AnyProvider`]
+//! (USB mux or TCP, M5) built from [`DeviceHandle::device_session`]
+//! (short lock only).
 //! The [`VaultBridge`] is installed in its thread-local for the duration of
 //! the call (same pattern as the 2FA bridge), so the code-signing private
 //! key never touches plaintext disk.
@@ -42,7 +43,7 @@ use zip::ZipArchive;
 use crate::apple_auth::{anisette_provider, session_blob};
 use crate::device::DeviceHandle;
 use crate::errors::{SidekickError, map_io_error, map_isideload_report};
-use crate::mux_provider::MuxProvider;
+use crate::mux_provider::AnyProvider;
 use crate::vault::{VaultBridge, VaultStorage, clear_vault_bridge, set_vault_bridge};
 
 /// The install progress bridge, hand-written because uniffi 0.33 UDL mode
@@ -404,12 +405,12 @@ impl DeviceHandle {
         #[cfg(target_os = "android")]
         crate::init_logging();
 
-        // Short lock: take the mux handle + pairing material, then run the
-        // long flow without holding the device mutex.
-        let (mux_handle, udid, pairing_dir) = self.mux_session()?;
+        // Short lock: take the device session + pairing material, then run
+        // the long flow without holding the device mutex.
+        let (session, udid, pairing_dir) = self.device_session()?;
         let pairing_file = crate::pairing::load(&pairing_dir, &udid)
             .ok_or(SidekickError::NotPaired)?;
-        let provider = MuxProvider::new(mux_handle, pairing_file, format!("sidekick-{udid}"));
+        let provider = AnyProvider::new(session, pairing_file, format!("sidekick-{udid}"));
 
         crate::apple_auth::init_tls()?;
         let _auth = crate::apple_auth::lock_auth();

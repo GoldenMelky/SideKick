@@ -1524,6 +1524,8 @@ private fun SidekickException.italianMessage(): String = when (this) {
         "Il file IPA non è valido o è danneggiato."
     is SidekickException.IpaIconUnsupported ->
         "L'icona di questa app è compilata in Assets.car: la sostituzione dell'icona non è supportata. Puoi salvare le altre modifiche senza cambiare icona."
+    is SidekickException.InvalidArgument ->
+        "Valore non valido: controlla i dati inseriti (per esempio l'indirizzo IP del dispositivo)."
     is SidekickException.Internal ->
         "Errore interno del core: consulta i log per i dettagli."
 }

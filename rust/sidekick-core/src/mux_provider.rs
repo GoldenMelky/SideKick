@@ -89,6 +89,88 @@ impl IdeviceProvider for MuxProvider {
     }
 }
 
+/// M5: either transport, one type. The install/sign flow needs a single
+/// concrete `IdeviceProvider` (isideload's APIs are generic over it), so the
+/// two providers are wrapped in this enum and every call delegates.
+pub enum AnyProvider {
+    Usb(MuxProvider),
+    Tcp(idevice::provider::TcpProvider),
+}
+
+impl AnyProvider {
+    /// Builds the provider matching `session` (see
+    /// [`crate::device::DeviceSession`]).
+    pub fn new(
+        session: crate::device::DeviceSession,
+        pairing_file: PairingFile,
+        label: impl Into<String>,
+    ) -> Self {
+        let label = label.into();
+        match session {
+            crate::device::DeviceSession::Usb(handle) => AnyProvider::Usb(MuxProvider::new(
+                handle,
+                pairing_file,
+                label.clone(),
+            )),
+            crate::device::DeviceSession::Tcp(addr) => AnyProvider::Tcp(
+                idevice::provider::TcpProvider {
+                    addr,
+                    scope_id: None,
+                    pairing_file,
+                    label,
+                },
+            ),
+        }
+    }
+}
+
+// Manual Debug (same redaction rule as MuxProvider): PairingFile carries the
+// host private key, which must never reach a log line.
+impl std::fmt::Debug for AnyProvider {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AnyProvider::Usb(p) => f
+                .debug_struct("AnyProvider::Usb")
+                .field("inner", p)
+                .finish(),
+            AnyProvider::Tcp(p) => f
+                .debug_struct("AnyProvider::Tcp")
+                .field("addr", &p.addr)
+                .field("label", &p.label)
+                .field("pairing_file", &"<redacted>")
+                .finish(),
+        }
+    }
+}
+
+impl IdeviceProvider for AnyProvider {
+    fn connect(
+        &self,
+        port: u16,
+    ) -> Pin<Box<dyn Future<Output = Result<Idevice, IdeviceError>> + Send>> {
+        match self {
+            AnyProvider::Usb(p) => p.connect(port),
+            AnyProvider::Tcp(p) => p.connect(port),
+        }
+    }
+
+    fn label(&self) -> &str {
+        match self {
+            AnyProvider::Usb(p) => p.label(),
+            AnyProvider::Tcp(p) => p.label(),
+        }
+    }
+
+    fn get_pairing_file(
+        &self,
+    ) -> Pin<Box<dyn Future<Output = Result<PairingFile, IdeviceError>> + Send>> {
+        match self {
+            AnyProvider::Usb(p) => p.get_pairing_file(),
+            AnyProvider::Tcp(p) => p.get_pairing_file(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -100,6 +182,7 @@ mod tests {
     const _: fn() = || {
         fn assert_provider<P: IdeviceProvider>() {}
         assert_provider::<MuxProvider>();
+        assert_provider::<AnyProvider>();
     };
 
     /// A PairingFile with dummy material — see `pairing::tests` for why the

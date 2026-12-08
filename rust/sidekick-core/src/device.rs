@@ -6,6 +6,7 @@
 //! across the guard's `Deref`, each method destructures `&mut *guard` into
 //! per-field references before entering `block_on`.
 
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -13,7 +14,7 @@ use std::time::Duration;
 use idevice::pairing_file::PairingFile;
 use idevice::services::amfi::AmfiClient;
 use idevice::services::lockdown::LockdownClient;
-use idevice::Idevice;
+use idevice::{Idevice, ReadWrite};
 use sidekick_usbmux::{MuxDevice, MuxHandle, UsbEndpoints};
 use tokio::io::AsyncWriteExt;
 
@@ -30,8 +31,56 @@ const LOCKDOWN_PORT: u16 = 62078;
 const AMFI_SERVICE: &str = "com.apple.amfi.lockdown";
 
 /// Internal state guarded by a mutex; every FFI method locks it first.
+/// How the device is reachable: over USB (muxed on the single device fd
+/// Kotlin owns) or over TCP (lockdown port 62078, Wi-Fi syncing). Both
+/// transports speak the same lockdown protocol once connected.
+enum Transport {
+    Usb(MuxDevice),
+    Tcp(IpAddr),
+}
+
+/// M5: the device side of the install/sign flow, decoupled from the device
+/// mutex. `Usb` carries a cloneable mux handle (the flow multiplexes over
+/// it); `Tcp` only needs the address (the flow dials fresh connections).
+pub(crate) enum DeviceSession {
+    Usb(MuxHandle),
+    Tcp(IpAddr),
+}
+
+impl Transport {
+    /// Opens a fresh connection to `port`. USB multiplexes over the device
+    /// fd; TCP dials the address directly (lockdown port, or a service port
+    /// lockdown reported). The stream is boxed into the trait object
+    /// `Idevice::new` consumes.
+    async fn connect(&self, port: u16) -> Result<Box<dyn ReadWrite>, SidekickError> {
+        match self {
+            Transport::Usb(mux) => {
+                let conn = mux.connect(port).map_err(map_io_error)?;
+                Ok(Box::new(conn))
+            }
+            Transport::Tcp(addr) => {
+                let stream = tokio::net::TcpStream::connect((*addr, port)).await.map_err(
+                    |e| {
+                        log::warn!("connessione TCP a {addr}:{port} fallita: {e}");
+                        SidekickError::NetworkError
+                    },
+                )?;
+                Ok(Box::new(stream))
+            }
+        }
+    }
+
+    /// Releases transport resources. USB: stops and joins the mux read
+    /// thread. TCP: nothing — connections are owned by their callers.
+    fn close(&mut self) {
+        if let Transport::Usb(mux) = self {
+            mux.close();
+        }
+    }
+}
+
 struct State {
-    mux: MuxDevice,
+    transport: Transport,
     /// Lockdown connection (untrusted at open; replaced by a trusted one
     /// after a successful pairing).
     lockdown: Option<LockdownClient>,
@@ -102,10 +151,11 @@ impl DeviceHandle {
                 SidekickError::Internal
             })?;
 
-        let (lockdown, udid) = rt.block_on(connect_lockdown(&mux))?;
+        let transport = Transport::Usb(mux);
+        let (lockdown, udid) = rt.block_on(connect_lockdown(&transport))?;
 
         let mut state = State {
-            mux,
+            transport,
             lockdown: Some(lockdown),
             udid,
             usb_serial: serial_number,
@@ -116,31 +166,7 @@ impl DeviceHandle {
         };
 
         // Best effort: if a stored pairing record exists, restore the session.
-        let restored = {
-            let State {
-                mux,
-                lockdown,
-                udid,
-                paired,
-                rt,
-                pairing_dir,
-                ..
-            } = &mut state;
-            if let Some(pf) = crate::pairing::load(pairing_dir, udid) {
-                log::info!("restoring stored pairing for {udid}");
-                match rt.block_on(restore_session(mux, lockdown, paired, &pf)) {
-                    Ok(()) => true,
-                    Err(e) => {
-                        // Stale record: drop it so the next run re-pairs cleanly.
-                        log::warn!("stored pairing invalid for {udid}: {e}; removing record");
-                        let _ = std::fs::remove_file(crate::pairing::record_path(pairing_dir, udid));
-                        false
-                    }
-                }
-            } else {
-                false
-            }
-        };
+        let restored = restore_stored(&mut state);
 
         log::info!(
             "device opened: udid={} paired={restored} serial={}",
@@ -156,15 +182,80 @@ impl DeviceHandle {
             inner: Mutex::new(state),
         })
     }
+
+    /// M5.1: opens a device over TCP (Wi-Fi syncing, lockdown port 62078).
+    /// The UDID is read from the pre-trust lockdown connection and used to
+    /// find the stored pairing record; without a record the handle opens
+    /// untrusted and `pair()`/trust is required before any real operation.
+    pub fn new_tcp(ip_addr: IpAddr, pairing_dir: String) -> Result<Self, SidekickError> {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| {
+                log::error!("impossibile avviare il runtime: {e}");
+                SidekickError::Internal
+            })?;
+
+        let transport = Transport::Tcp(ip_addr);
+        let (lockdown, udid) = rt.block_on(connect_lockdown(&transport))?;
+
+        let mut state = State {
+            transport,
+            lockdown: Some(lockdown),
+            udid,
+            usb_serial: String::new(),
+            pairing_dir: PathBuf::from(pairing_dir),
+            paired: false,
+            closed: false,
+            rt,
+        };
+
+        let restored = restore_stored(&mut state);
+
+        log::info!("dispositivo TCP aperto: udid={} paired={restored}", state.udid);
+
+        Ok(Self {
+            inner: Mutex::new(state),
+        })
+    }
 }
 
-/// Connects a fresh lockdown client over the mux and reads the UDID
+/// Best effort: restores the stored pairing session when a record exists
+/// for this UDID; drops stale records so the next run re-pairs cleanly.
+/// Returns whether the session is now trusted.
+fn restore_stored(state: &mut State) -> bool {
+    let State {
+        transport,
+        lockdown,
+        udid,
+        paired,
+        rt,
+        pairing_dir,
+        ..
+    } = state;
+    if let Some(pf) = crate::pairing::load(pairing_dir, udid) {
+        log::info!("restoring stored pairing for {udid}");
+        match rt.block_on(restore_session(transport, lockdown, paired, &pf)) {
+            Ok(()) => true,
+            Err(e) => {
+                // Stale record: drop it so the next run re-pairs cleanly.
+                log::warn!("stored pairing invalid for {udid}: {e}; removing record");
+                let _ = std::fs::remove_file(crate::pairing::record_path(pairing_dir, udid));
+                false
+            }
+        }
+    } else {
+        false
+    }
+}
+
+/// Connects a fresh lockdown client over the transport and reads the UDID
 /// (one of the few values lockdown serves before trust).
-async fn connect_lockdown(mux: &MuxDevice) -> Result<(LockdownClient, String), SidekickError> {
-    log::debug!("lockdown: connect mux -> porta {LOCKDOWN_PORT}");
-    let conn = mux.connect(LOCKDOWN_PORT).map_err(map_io_error)?;
+async fn connect_lockdown(transport: &Transport) -> Result<(LockdownClient, String), SidekickError> {
+    log::debug!("lockdown: connect -> porta {LOCKDOWN_PORT}");
+    let conn = transport.connect(LOCKDOWN_PORT).await?;
     log::debug!("lockdown: connesso, prima GetValue(UniqueDeviceID)");
-    let idevice = Idevice::new(Box::new(conn), "lockdown");
+    let idevice = Idevice::new(conn, "lockdown");
     let mut lockdown = LockdownClient::new(idevice);
 
     let udid = lockdown
@@ -184,14 +275,14 @@ async fn connect_lockdown(mux: &MuxDevice) -> Result<(LockdownClient, String), S
 
 /// Establishes a trusted session from a pairing record (session restore).
 async fn restore_session(
-    mux: &MuxDevice,
+    transport: &Transport,
     lockdown: &mut Option<LockdownClient>,
     paired: &mut bool,
     pf: &PairingFile,
 ) -> Result<(), SidekickError> {
     // Drop the previous (untrusted) client before reconnecting.
     *lockdown = None;
-    let mut client = connect_lockdown(mux).await?.0;
+    let mut client = connect_lockdown(transport).await?.0;
 
     // `start_session` returns `Ok(legacy)` where legacy = ProductVersion
     // major < 5: on modern iOS it returns `Ok(false)` on SUCCESS (the TLS
@@ -257,7 +348,7 @@ async fn read_disk_usage(lockdown: &mut LockdownClient) -> Option<(u64, u64)> {
 /// exactly what the crate's `IdeviceService::connect` does. AMFI only exists
 /// on iOS 16+, so `legacy` is always false there.
 async fn open_amfi(
-    mux: &MuxDevice,
+    transport: &Transport,
     paired: Option<&mut LockdownClient>,
     pairing_dir: &Path,
     udid: &str,
@@ -269,8 +360,8 @@ async fn open_amfi(
             .await
             .map_err(map_idevice_error)?
     } else {
-        let conn = mux.connect(LOCKDOWN_PORT).map_err(map_io_error)?;
-        let idevice = Idevice::new(Box::new(conn), "lockdown-query");
+        let conn = transport.connect(LOCKDOWN_PORT).await?;
+        let idevice = Idevice::new(conn, "lockdown-query");
         let mut lockdown = LockdownClient::new(idevice);
         lockdown
             .start_service(AMFI_SERVICE)
@@ -282,9 +373,9 @@ async fn open_amfi(
         return Ok(None);
     }
 
-    // 2. Fresh mux connection to the AMFI port.
-    let conn = mux.connect(port).map_err(map_io_error)?;
-    let mut idevice = Idevice::new(Box::new(conn), "amfi");
+    // 2. Fresh connection to the AMFI port (mux channel or TCP dial).
+    let conn = transport.connect(port).await?;
+    let mut idevice = Idevice::new(conn, "amfi");
 
     // 3. Upgrade to TLS in place when the service demands it.
     if ssl {
@@ -306,12 +397,12 @@ async fn open_amfi(
 /// `Ok(None)` when the service is unavailable (iOS < 16): Developer Mode
 /// info is best effort by design and never fails the caller's flow.
 async fn amfi_developer_mode_status(
-    mux: &MuxDevice,
+    transport: &Transport,
     paired: Option<&mut LockdownClient>,
     pairing_dir: &Path,
     udid: &str,
 ) -> Result<Option<bool>, SidekickError> {
-    let Some(mut amfi) = open_amfi(mux, paired, pairing_dir, udid).await? else {
+    let Some(mut amfi) = open_amfi(transport, paired, pairing_dir, udid).await? else {
         return Ok(None);
     };
     let status = amfi
@@ -323,12 +414,12 @@ async fn amfi_developer_mode_status(
 
 /// Shows the "Developer Mode" settings option via AMFI action 0 (iOS 16+/18+).
 async fn amfi_reveal_developer_mode(
-    mux: &MuxDevice,
+    transport: &Transport,
     paired: Option<&mut LockdownClient>,
     pairing_dir: &Path,
     udid: &str,
 ) -> Result<(), SidekickError> {
-    let Some(mut amfi) = open_amfi(mux, paired, pairing_dir, udid).await? else {
+    let Some(mut amfi) = open_amfi(transport, paired, pairing_dir, udid).await? else {
         return Err(SidekickError::Unsupported);
     };
     amfi.reveal_developer_mode_option_in_ui()
@@ -482,7 +573,7 @@ impl DeviceHandle {
             return Err(SidekickError::UsbError);
         }
         let State {
-            mux,
+            transport,
             lockdown,
             udid,
             usb_serial,
@@ -499,7 +590,7 @@ impl DeviceHandle {
             // Developer mode via AMFI (best effort). The StartService query
             // needs the trusted session; unpaired the device answers
             // SessionInactive and we simply report false.
-            let dev_mode = match amfi_developer_mode_status(mux, Some(&mut *client), pairing_dir, udid)
+            let dev_mode = match amfi_developer_mode_status(transport, Some(&mut *client), pairing_dir, udid)
                 .await
             {
                 Ok(v) => v.unwrap_or(false),
@@ -603,13 +694,15 @@ impl DeviceHandle {
     }
 
     /// Pairs with the device and waits up to ~60 s for the "Trust" tap.
+    /// USB only: Wi-Fi devices must be paired over USB first (the pairing
+    /// exchange needs the mux connection type; design decision in STATUS).
     pub fn pair(&self) -> Result<(), SidekickError> {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if guard.closed {
             return Err(SidekickError::UsbError);
         }
         let State {
-            mux,
+            transport,
             lockdown,
             pairing_dir,
             udid,
@@ -617,7 +710,15 @@ impl DeviceHandle {
             rt,
             ..
         } = &mut *guard;
-        rt.block_on(pair_flow(mux, lockdown, pairing_dir, udid, paired))
+        match transport {
+            Transport::Usb(mux) => {
+                rt.block_on(pair_flow(mux, lockdown, pairing_dir, udid, paired))
+            }
+            Transport::Tcp(_) => {
+                log::error!("pairing via Wi-Fi non supportato: serve una connessione USB");
+                Err(SidekickError::Unsupported)
+            }
+        }
     }
 
     /// Whether a trusted lockdown session is currently established.
@@ -627,10 +728,11 @@ impl DeviceHandle {
     }
 
     /// M4.4: everything the sign+install flow needs from the device side,
-    /// taken under a short lock: a cloneable mux handle, the UDID and the
-    /// pairing dir. The (long) install flow then runs WITHOUT holding this
-    /// mutex, so the UI can still query the device state meanwhile.
-    pub(crate) fn mux_session(&self) -> Result<(MuxHandle, String, PathBuf), SidekickError> {
+    /// taken under a short lock: a device session (USB mux handle or TCP
+    /// address), the UDID and the pairing dir. The (long) install flow then
+    /// runs WITHOUT holding this mutex, so the UI can still query the device
+    /// state meanwhile.
+    pub(crate) fn device_session(&self) -> Result<(DeviceSession, String, PathBuf), SidekickError> {
         let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if guard.closed {
             return Err(SidekickError::UsbError);
@@ -638,11 +740,11 @@ impl DeviceHandle {
         if !guard.paired {
             return Err(SidekickError::NotPaired);
         }
-        Ok((
-            guard.mux.handle(),
-            guard.udid.clone(),
-            guard.pairing_dir.clone(),
-        ))
+        let session = match &guard.transport {
+            Transport::Usb(mux) => DeviceSession::Usb(mux.handle()),
+            Transport::Tcp(addr) => DeviceSession::Tcp(*addr),
+        };
+        Ok((session, guard.udid.clone(), guard.pairing_dir.clone()))
     }
 
     /// Asks the device to show the "Developer Mode" settings option.
@@ -652,7 +754,7 @@ impl DeviceHandle {
             return Err(SidekickError::UsbError);
         }
         let State {
-            mux,
+            transport,
             lockdown,
             udid,
             pairing_dir,
@@ -660,7 +762,7 @@ impl DeviceHandle {
             ..
         } = &mut *guard;
         rt.block_on(amfi_reveal_developer_mode(
-            mux,
+            transport,
             lockdown.as_mut(),
             pairing_dir,
             udid,
@@ -704,8 +806,41 @@ impl DeviceHandle {
         }
         guard.closed = true;
         guard.lockdown = None;
-        // Stops and joins the mux read thread; the USB fd stays owned by
-        // Kotlin and is closed by the caller.
-        guard.mux.close();
+        // USB: stops and joins the mux read thread (the USB fd stays owned
+        // by Kotlin and is closed by the caller). TCP: no-op.
+        guard.transport.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// M5: a malformed IP is rejected before any I/O, with an honest error
+    /// (no device, no network involved).
+    #[test]
+    fn tcp_open_rejects_malformed_ip() {
+        let result = crate::open_device_tcp("not-an-ip".into(), "/tmp".into());
+        match result {
+            Ok(_) => panic!("a malformed IP must be rejected"),
+            Err(e) => assert!(matches!(e, SidekickError::InvalidArgument)),
+        }
+    }
+
+    /// M5: opening TCP against a dead address fails fast (nothing listens
+    /// on 127.0.0.1:62078 in a test environment; the connect is refused).
+    #[test]
+    fn tcp_open_to_dead_port_fails() {
+        let result = DeviceHandle::new_tcp(
+            "127.0.0.1".parse().unwrap(),
+            std::env::temp_dir().join("sidekick-tcp-test").display().to_string(),
+        );
+        match result {
+            Ok(_) => panic!("connecting to a dead port must fail"),
+            Err(e) => assert!(
+                matches!(e, SidekickError::NetworkError | SidekickError::Timeout),
+                "unexpected error variant: {e:?}"
+            ),
+        }
     }
 }

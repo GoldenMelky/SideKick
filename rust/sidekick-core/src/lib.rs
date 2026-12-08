@@ -92,3 +92,20 @@ pub fn open_device(
     let handle = DeviceHandle::new(fd, endpoints, pairing_dir, serial_number)?;
     Ok(std::sync::Arc::new(handle))
 }
+
+/// M5: opens a device over TCP (Wi-Fi syncing, lockdown port 62078; see the
+/// UDL docs). Same blocking/threading contract as [`open_device`].
+pub fn open_device_tcp(
+    ip_address: String,
+    pairing_dir: String,
+) -> Result<std::sync::Arc<DeviceHandle>, SidekickError> {
+    #[cfg(target_os = "android")]
+    init_logging();
+
+    let addr: std::net::IpAddr = ip_address.parse().map_err(|_| {
+        log::error!("indirizzo IP non valido: {ip_address}");
+        SidekickError::InvalidArgument
+    })?;
+    let handle = DeviceHandle::new_tcp(addr, pairing_dir)?;
+    Ok(std::sync::Arc::new(handle))
+}
