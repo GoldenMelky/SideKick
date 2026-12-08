@@ -508,6 +508,7 @@ closes the short-lived connection (RST, normal), developer-mode status read.
   (rustls-platform-verifier) fails the client build with "rustls-platform-verifier could not
   load extra certs" whenever extra roots are present — unpatched, GrandSlam login cannot even
   build its HTTP client on Android. The platform verifier owns the trust store there.
+  **Superseded by the post-M2 TLS fix below** (the platform verifier is no longer used).
 - `CertificateVerifier.kt` (rustls-platform-verifier) vendored at
   `app/src/main/java/org/rustls/platformverifier/` — the class the Rust JNI bootstrap looks up
   BY NAME through the application context's ClassLoader.
@@ -531,6 +532,7 @@ closes the short-lived connection (RST, normal), developer-mode status read.
   (caches JavaVM + app context) BEFORE the first TLS handshake — without it the first reqwest
   client build fails ("could not load extra certs" / rpv panic "Expect rustls-platform-verifier
   to be initialized"). Idempotent; Kotlin calls it once at startup (`TlsBootstrap.init`).
+  **Superseded by the post-M2 TLS fix below** (module deleted).
 - `storage.rs` — `FileStorage`: isideload's `SideloadingStorage` over files (atomic tmp+rename,
   0600) + `clear_state_dir` (best-effort, used by logout).
 - `session_blob.rs` — opaque session blob = binary plist `{email, spd}` (`plist::to_writer_binary`
@@ -585,7 +587,7 @@ closes the short-lived connection (RST, normal), developer-mode status read.
 
 - `TlsBootstrap` — `System.loadLibrary("sidekick_core")` + JNI `nativeInit(context)`; called at
   app init and defensively before every network path (login / testAnisette). **COMPILES-ONLY**
-  until the real login runs on device.
+  until the real login runs on device. **Superseded by the post-M2 TLS fix below** (deleted).
 - `SessionVault` — Android Keystore AES-256-GCM (alias `sidekick_session_key`), file
   `filesDir/secure/account.session`, format `[version:1][iv:12][ciphertext+tag]`, atomic
   write (tmp+rename). `setUserAuthenticationRequired(false)`: cold-start restore must work
@@ -633,7 +635,8 @@ closes the short-lived connection (RST, normal), developer-mode status read.
 - New M2 native pipeline **VERIFIED on device**: `libsidekick_core.so` (11.9 MB) loads; logcat
   `SideKickCore: verificatore TLS di piattaforma inizializzato` — the rustls-platform-verifier
   JNI bootstrap (TlsBootstrap) succeeded on real hardware — then `sidekick-core versione: 0.1.0`
-  (JNA/UniFFI pipeline intact).
+  (JNA/UniFFI pipeline intact). **The TLS bootstrap line is obsolete** (see the post-M2 fix);
+  re-verified after the fix: only `sidekick-core versione: 0.1.0`.
 - Session restore on a fresh install: no saved session → silent no-op (correct); the blob-restore
   path gets exercised by the manual login test.
 - Apple login itself: NOT testable by the agent (real credentials, lockout risk) — **COMPILES-ONLY**
@@ -646,6 +649,70 @@ closes the short-lived connection (RST, normal), developer-mode status read.
   fix (drop the parenthetical, `AccountViewModel.kt:141`): awaiting the user's go-ahead.
 - Pushed to `origin/feat/real-core`: `2018a2f` `232f4fa` `ddea9b5` `66f57db` `fd51846` + the
   delivery commit.
+
+### Post-M2 fix — TLS verification + anisette URL (2026-12-08)
+
+The first on-device M2 test failed; the log showed three independent defects.
+
+**1. Anisette URL trailing slash.** `RemoteV3AnisetteProvider` appends `/v3/...` to the base
+URL, so the settings value `https://ani.sidestore.io/` produced
+`https://ani.sidestore.io//v3/client_info` (seen in logcat) and the request failed. Fix: one
+normalizer per side (Rust `normalize_anisette_url`, used by `apple_login`'s provider and
+`apple_test_anisette`; Kotlin `normalizeAnisetteUrl`, used by `setAnisetteUrl`, the stored
+preference read and `testAnisette`) — trim whitespace + strip every trailing `/`.
+
+**2. HTTPS anisette always failed: rustls-platform-verifier OCSP bug.** On device:
+`certificate was revoked: java.security.cert.CertPathValidatorException: Certificate does not
+specify OCSP responder` → `invalid peer certificate: Revoked`. Source-confirmed in rpv 0.7.1
+(`CertificateVerifier.kt`): a chain ending in a known root (e.g. Let's Encrypt) goes through
+Android's `PKIXRevocationChecker`, and a certificate with no OCSP URL is mapped to `Revoked`
+(rustls/rustls-platform-verifier#69). Current Let's Encrypt leaves carry no OCSP URL, so EVERY
+public HTTPS anisette endpoint failed while the user's local HTTP server worked. The
+reported chain: `ani.sidestore.io` → `sidestore.io` → `YE1` → `Root YE` → `ISRG Root X2` →
+`ISRG Root X1`.
+
+**3. GrandSlam failed with `UnknownIssuer`.** On device: `gsa.apple.com` →
+`Unacceptable certificate: CN=Apple Root CA`, `invalid peer certificate: UnknownIssuer`.
+`gsa.apple.com` chains to `Apple Server Authentication CA` → `Apple Root CA` (self-signed).
+Neither Android's system store nor Mozilla's bundle anchors that root, and reqwest 0.13.5 with
+`rustls-no-provider` always uses the platform verifier, which on Android refuses extra roots
+(`rustls-platform-verifier could not load extra certs`; `add_root_certificate` is gated to
+`all(unix, not(android))` + Windows). `webpki-roots` 1.0.12 does NOT contain the Apple Root CA
+(0 occurrences of "apple"; SPKI checked), so it must be added explicitly.
+
+**Fix (vendored `isideload`, new `src/http.rs`):** every isideload HTTP client now installs its
+own `rustls::ClientConfig` through `ClientBuilder::tls_backend_preconfigured`:
+
+- `RootCertStore` = `webpki_roots::TLS_SERVER_ROOTS` + the bundled Apple Root CA
+  (`sideload::cert_identity::APPLE_ROOT`, DER); verified by webpki, no revocation checking.
+- ring `CryptoProvider` (explicit, not the global), TLS 1.2+1.3, ALPN `h2` + `http/1.1`
+  (reqwest does not fill ALPN for a preconfigured backend).
+- `danger_debug(true)` uses a permissive verifier (reqwest ignores its own
+  `danger_accept_invalid_certs` on a preconfigured backend); SideKick never enables it.
+- Call sites: `auth/grandslam.rs` (`build_reqwest_client`, one client shared with the dev APIs)
+  and both constructors in `anisette/remote_v3/mod.rs`. The old
+  `add_root_certificate`/Android cfg patch is gone.
+
+Removed from `sidekick-core`: `rustls-platform-verifier`, `jni`, `tls_bootstrap.rs`; Kotlin:
+`TlsBootstrap.kt`, vendored `org/rustls/platformverifier/CertificateVerifier.kt` and their call
+sites. `init_tls()` stays: it installs the global ring provider required by every
+`rustls-no-provider` client and by idevice's TLS (idempotent, cached).
+
+**Verification:**
+
+- Host: `cargo test --workspace` — 25 lib tests pass (3 new: URL normalization; root store has
+  >100 Mozilla anchors AND the Apple Root CA anchor, compared by subject DER; client config
+  builds with the expected ALPN) + 12 doctests; 1 ignored (real credentials, never run).
+- `cargo clippy --workspace --all-targets` — 0 warnings.
+- Network, non-credential (host, temporary test, not committed): the same provider + client
+  config reached `https://ani.sidestore.io/v3/client_info` → HTTP 200 with the expected JSON
+  (twice; one transient 502 from the public instance was retried manually, not automatically) —
+  proves the Let's Encrypt chain now verifies without rpv. NOT a login test.
+- Android: `./gradlew testDebugUnitTest assembleDebug` — BUILD SUCCESSFUL; installed on
+  `192.168.188.65:5555`, launched, PID alive, 0 `FATAL EXCEPTION` / `Fatal signal`, logcat
+  `SideKickCore: sidekick-core versione: 0.1.0`; the old TLS-bootstrap line is correctly gone.
+- Apple login / HTTPS anisette from the app: **COMPILES-ONLY** — the agent cannot enter the
+  user's credentials or tap the UI; the user's retest is the acceptance step.
 
 ## Open issues
 
