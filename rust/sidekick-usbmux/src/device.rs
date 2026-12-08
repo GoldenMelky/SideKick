@@ -568,6 +568,77 @@ impl MuxDevice {
     /// [`MuxConnection`](crate::conn::MuxConnection) implementing
     /// `AsyncRead + AsyncWrite`.
     pub fn connect(&self, dport: u16) -> std::io::Result<crate::conn::MuxConnection> {
+        self.handle().connect(dport)
+    }
+
+    /// A lightweight, cloneable handle to this device (see [`MuxHandle`]).
+    pub fn handle(&self) -> MuxHandle {
+        MuxHandle {
+            inner: std::sync::Arc::clone(&self.inner),
+        }
+    }
+
+    /// Stop the read thread and tear down all connections. Idempotent.
+    pub fn close(&mut self) {
+        self.inner.shutdown();
+        if let Some(h) = self.rx_thread.take() {
+            // The thread wakes within READ_TIMEOUT_MS and observes `alive == false`.
+            let _ = h.join();
+        }
+    }
+
+    /// `true` while the read thread is running and the fd is presumed usable.
+    pub fn is_alive(&self) -> bool {
+        self.inner.alive.load(Ordering::Acquire)
+    }
+}
+
+impl Drop for MuxDevice {
+    fn drop(&mut self) {
+        self.inner.shutdown();
+        if let Some(h) = self.rx_thread.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+/// A lightweight, cloneable handle to a connected device.
+///
+/// Unlike [`MuxDevice`] (whose `Drop` shuts the whole mux down), dropping a
+/// [`MuxHandle`] only drops its reference to the shared [`DeviceInner`]: the
+/// device stays alive as long as the owning [`MuxDevice`] (or another handle)
+/// exists. This lets long-lived flows (M4 sign + install, via the `idevice`
+/// provider for AFC / installation_proxy) keep mux connections open without
+/// the device lifetime being tied to them, and lets them be cloned into
+/// `'static` futures.
+pub struct MuxHandle {
+    inner: std::sync::Arc<DeviceInner>,
+}
+
+impl Clone for MuxHandle {
+    fn clone(&self) -> Self {
+        Self {
+            inner: std::sync::Arc::clone(&self.inner),
+        }
+    }
+}
+
+impl std::fmt::Debug for MuxHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MuxHandle")
+            .field("alive", &self.inner.alive.load(Ordering::Relaxed))
+            .finish()
+    }
+}
+
+impl MuxHandle {
+    /// Open a TCP-in-mux connection to `dport` (e.g. `62078` for lockdown,
+    /// `60106` for AFC, `60110` for installation_proxy).
+    ///
+    /// Blocks (up to [`CONNECT_TIMEOUT`]) for the device's SYN-ACK. Returns a
+    /// [`MuxConnection`](crate::conn::MuxConnection) implementing
+    /// `AsyncRead + AsyncWrite`.
+    pub fn connect(&self, dport: u16) -> std::io::Result<crate::conn::MuxConnection> {
         if !self.inner.alive.load(Ordering::Acquire) {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::NotConnected,
@@ -650,27 +721,9 @@ impl MuxDevice {
         ))
     }
 
-    /// Stop the read thread and tear down all connections. Idempotent.
-    pub fn close(&mut self) {
-        self.inner.shutdown();
-        if let Some(h) = self.rx_thread.take() {
-            // The thread wakes within READ_TIMEOUT_MS and observes `alive == false`.
-            let _ = h.join();
-        }
-    }
-
     /// `true` while the read thread is running and the fd is presumed usable.
     pub fn is_alive(&self) -> bool {
         self.inner.alive.load(Ordering::Acquire)
-    }
-}
-
-impl Drop for MuxDevice {
-    fn drop(&mut self) {
-        self.inner.shutdown();
-        if let Some(h) = self.rx_thread.take() {
-            let _ = h.join();
-        }
     }
 }
 

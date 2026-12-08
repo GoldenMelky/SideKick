@@ -23,6 +23,6 @@ pub mod framing;
 pub mod io;
 
 pub use conn::MuxConnection;
-pub use device::MuxDevice;
+pub use device::{MuxDevice, MuxHandle};
 pub use framing::{Framing, StreamParser, MuxPacket};
 pub use io::{FdBulkIo, UsbEndpoints};
