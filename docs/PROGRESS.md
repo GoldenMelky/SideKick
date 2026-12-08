@@ -498,8 +498,143 @@ closes the short-lived connection (RST, normal), developer-mode status read.
   Status: **COMPILES-ONLY** until re-confirmed on device (expected: the detail
   card shows only ECID + Serial for the test iPad, no Architecture/Battery rows).
 
+### M2 implementation — Apple auth + anisette (2026-12-08)
+
+**Vendored deps (commits `2018a2f` + `232f4fa`, landed before the M2 code):**
+
+- `isideload` 0.5.2 vendored under `rust/vendor/isideload` via `[patch.crates-io]`, with ONE
+  functional patch in `auth/grandslam.rs`: the bundled Apple root is added with
+  `add_root_certificate` only on non-Android targets. Reason: reqwest 0.13 on Android
+  (rustls-platform-verifier) fails the client build with "rustls-platform-verifier could not
+  load extra certs" whenever extra roots are present — unpatched, GrandSlam login cannot even
+  build its HTTP client on Android. The platform verifier owns the trust store there.
+- `CertificateVerifier.kt` (rustls-platform-verifier) vendored at
+  `app/src/main/java/org/rustls/platformverifier/` — the class the Rust JNI bootstrap looks up
+  BY NAME through the application context's ClassLoader.
+- SideKick uses its OWN file-based `SideloadingStorage` (anisette state in `filesDir/apple`,
+  0600; Keystore encryption deferred to M6); isideload's `keyring-storage` feature stays off.
+
+**Rust core — new module `sidekick-core/src/apple_auth/`:**
+
+- UDL: 4 new flat error variants (`AuthError`, `NetworkError`, `NotSignedIn`, `AnisetteError`)
+  + `TwoFactorBridge` callback interface + `AppleAccountInfo` dictionary. Grammar constraint
+  VERIFIED from weedle2 5.0.0 `namespace.rs`: inside `namespace { }` ONLY `Operation` and
+  `Attribute` members are allowed — `dictionary`, `interface`, `callback interface` and `enum`
+  must sit at TOP LEVEL (same as M1's `DeviceInfo`/`SidekickError`).
+- UniFFI 0.33 UDL-mode mechanics re-confirmed from macro source: scaffolding placeholders are
+  discarded (`export_for_udl` keeps no input), the generated FFI wrapper calls the hand-written
+  fn BY BARE NAME from the crate root (where `include_scaffolding!` runs), and generated code
+  references types unqualified → the hand-written `TwoFactorBridge` trait and all auth fns are
+  `pub use`-re-exported at the crate root in `lib.rs`. Callback-interface arg →
+  `Box<dyn r#TwoFactorBridge>`; `bytes` → `Vec<u8>`; result conversion adds `.map_err(Into::into)`.
+- `tls_bootstrap.rs` (Android-only, JNI export): initializes rustls-platform-verifier
+  (caches JavaVM + app context) BEFORE the first TLS handshake — without it the first reqwest
+  client build fails ("could not load extra certs" / rpv panic "Expect rustls-platform-verifier
+  to be initialized"). Idempotent; Kotlin calls it once at startup (`TlsBootstrap.init`).
+- `storage.rs` — `FileStorage`: isideload's `SideloadingStorage` over files (atomic tmp+rename,
+  0600) + `clear_state_dir` (best-effort, used by logout).
+- `session_blob.rs` — opaque session blob = binary plist `{email, spd}` (`plist::to_writer_binary`
+  / `from_bytes`); the blob never leaves Kotlin unencrypted (SessionVault).
+- `account_info.rs` — enrichment with REAL values only, never defaults:
+  - team selection via `send_dev_request(dev_url("listTeams", Any), None, "teams")` with our own
+    serde structs (isideload's `DeveloperTeam` drops `memberships`): prefer a lean Free team,
+    else the first; empty teams → `Internal` + log (no silent pick).
+  - account type rule (from siboot `minis/src/team.rs`): `Some("Company/Organization")` → Paid;
+    `Some("Individual")` + single membership name containing "free" (case-insensitive) → Free;
+    `Some("Individual")` + multiple memberships → Paid; anything else → Unknown, SideKick keeps
+    `DEVELOPER` and logs the actual team data (binary contract has only FREE/DEVELOPER).
+  - certificate expiry = max `expiration_date` among `list_all_development_certs(team, Ios)`;
+    no cert → `certificateExpiryDays = 0` + empty date string (honest). Date via
+    `plist::Date::to_xml_format()` — NOTE: time 0.3.x Rfc3339 emits fractional seconds when
+    non-zero, so the string is 20–30 chars, ends 'Z', contains 'T' (test relaxed accordingly;
+    the UDL doc "ISO-8601 UTC" stays accurate).
+  - App ID counter: `weeklyAppIdsUsed = app_ids.len()`, `weeklyAppIdsMax = 10` PINNED
+    (`FREE_WEEKLY_APP_ID_MAX`); `ListAppIdsResponse.max_quantity` semantics UNVERIFIED — see
+    open issues.
+- `mod.rs` — runtime + flows:
+  - ONE global current-thread tokio runtime (`OnceLock`) + global `Mutex<()>` (`AUTH_LOCK`)
+    serializing every auth FFI call; each entry locks then `block_on`s on the calling FFI
+    thread. Poisoned lock recovered via `into_inner`.
+  - `err_429_retries(None)` on the isideload builder — its default is `Some(10)`; SPEC forbids
+    automatic retries against Apple (lockout risk), so retries are disabled explicitly.
+  - 2FA bridge: thread-local `RefCell<Option<Box<dyn TwoFactorBridge>>>` installed on
+    `apple_login` entry and removed on exit (same FFI thread); the callback captures nothing and
+    is invoked synchronously; blank/missing code → `Abort`, non-blank → `SubmitCode`. Only the
+    request SHAPE is logged — never Apple error text or codes, never credentials.
+  - `apple_test_anisette` uses isideload's `InMemoryStorage` (`isideload::util::storage`; there
+    is NO `NullStorage` — fixed during review) — the test never pollutes the real state dir.
+  - `apple_restore_session` = `AppleAccount::new(email, generator, false, None, None)` (this
+    performs network I/O — restore honestly REQUIRES connectivity) + set `pub spd` + full
+    enrichment; any failure → the Kotlin side keeps the blob (user retries or re-signs-in).
+  - error classification `map_isideload_report(&Report)` takes the report BY REFERENCE (rootcause
+    0.12 `Report` defaults to `Mutable` ownership — not Clone, cannot be extracted from a
+    `OnceLock` by value). Final order: `SideloadError::AuthWithMessage` context → AuthError;
+    "anisette" (case-insensitive) anywhere in the formatted chain → AnisetteError;
+    `reqwest`/`reqwest_middleware::Error` context → NetworkError; else Internal. Uses
+    `report.iter_reports()` + `ReportRef::downcast_current_context::<C>()` (verified in
+    rootcause 0.12.1 source).
+  - TLS init: `rustls::crypto::ring::default_provider()` is DEPRECATED in rustls 0.23.48
+    ("no support for post-quantum algorithms") — kept with `#[allow(deprecated)]` + comment:
+    ring has no PQ KEX, Apple endpoints don't need it, aws-lc-rs would add a heavy native dep.
+    `init_tls` caches `OnceLock<Result<(), Report>>` via `get_or_init` (`get_or_try_init` is
+    UNSTABLE on rustc 1.97.1 — E0658); a failed bootstrap stays failed (documented).
+- `displayName` from `get_name()` → `(first, last)`; fallback = email (logged). `isSignedIn =
+  true` is set in the Kotlin mapping (the blob's existence is the source of truth).
+
+**Kotlin side:**
+
+- `TlsBootstrap` — `System.loadLibrary("sidekick_core")` + JNI `nativeInit(context)`; called at
+  app init and defensively before every network path (login / testAnisette). **COMPILES-ONLY**
+  until the real login runs on device.
+- `SessionVault` — Android Keystore AES-256-GCM (alias `sidekick_session_key`), file
+  `filesDir/secure/account.session`, format `[version:1][iv:12][ciphertext+tag]`, atomic
+  write (tmp+rename). `setUserAuthenticationRequired(false)`: cold-start restore must work
+  without a biometric prompt (documented trade-off; the file stays in the app-private sandbox).
+  Corrupt/tampered file or wrong key → discarded, user signs in again; contents never logged.
+  **COMPILES-ONLY** (Keystore is not unit-testable; the blob round-trip is tested Rust-side).
+- `RealSideloadCore` — `account` is now a real `MutableStateFlow`; `init` bootstraps TLS then
+  restores the saved session in the background (blob kept on failure); `login` drives the 2FA
+  callback with `runBlocking` on the already-blocked FFI thread and the bridge NEVER throws
+  (catch-all → `""` = cancel); `testAnisette` / `setAnisetteUrl` (SharedPreferences, default
+  `https://ani.sidestore.io`) / `logout` (vault clear + Rust state clear + `_account = null`)
+  implemented; four new exhaustive arms in `italianMessage()`; `u32` (Kotlin `UInt`) counters
+  converted to the contract's `Int`.
+
+**Verification (M2 code):**
+
+- Anisette default: `https://ani.sidestore.io/v3/client_info` → **HTTP 200** (2026-12-08, plain
+  GET, no login) — SPEC default VERIFIED alive; isideload's own default `https://ani.iloader.app`
+  also answers 200. The remote provider needs stored state or returns `NeedsProvisioning`; the
+  first login provisions the anisette session over WSS.
+- Host: `cargo test --workspace` — 22 lib tests pass (9 new `account_info` + 3 new
+  `session_blob`) + 12 doctests, 0 failures; 1 ignored = the real-credentials test (never run
+  by the agent). `cargo clippy --workspace --all-targets` — 0 warnings in sidekick-core/sidekick-usbmux.
+- Android: gradle `buildRust` (cargo-ndk arm64-v8a release) produces
+  `libsidekick_core.so` (11.9 MB — now carries reqwest/rustls/isideload); `generateUniffiBindings`
+  regenerates `TwoFactorBridge` + `AppleAccountInfo` + the 4 exception classes;
+  `./gradlew testDebugUnitTest assembleDebug` BUILD SUCCESSFUL. `tls_bootstrap.rs` compiles for
+  aarch64-linux-android for the first time.
+- **Mocked-HTTP SRP/2FA tests: NOT possible** against isideload's API surface — every Apple URL
+  is a hardcoded constant (`gsa.apple.com/grandslam/...`, `gsa.apple.com/auth/...`,
+  `developerservices2.apple.com/...`; grep-verified in the vendored source), there is no
+  injectable HTTP client, base-URL override or root-store hook, and MITM would need a trusted CA
+  the client never loads. Only the anisette URL is configurable. Recorded here + in the ignored
+  test's doc comment (SPEC asked for mocks "where possible" — this is the honest outcome).
+- Real-credentials test `apple_login_and_restore_with_real_credentials` is `#[ignore]` + env
+  vars (`SIDEKICK_TEST_APPLE_ID` / `SIDEKICK_TEST_APPLE_PASSWORD` / `SIDEKICK_TEST_2FA_CODE`);
+  credentials never logged; the agent does NOT run it (lockout risk). It covers login → real
+  team/blob assertions → blob restore → logout cleanup.
+
 ## Open issues
 
+- M2: 2FA binary-contract limitations (documented in `sidekick.udl` + `apple_auth/mod.rs`):
+  `NeedsUnknown2FA` + `SubmitCode` bails; `NeedsExtraStep` bails unless the private `get_pet()`
+  succeeds; the contract cannot express SMS/device-number SELECTION (only a code string).
+- M2: session restore requires connectivity (AppleAccount::new does network I/O) — honest, but
+  a cold start without network leaves the user signed out until retry/re-login.
+- M2: `ListAppIdsResponse.max_quantity` semantics unverified → `weeklyAppIdsMax` pinned to 10.
+- M2: anisette state + session-adjacent files are plaintext 0600 (Keystore encryption = M6);
+  pairing records likewise (M1 open item, unchanged).
 - None blocking for M1. The earlier user-reported bugs (permission persistence; "Associa" with null
   handle) are resolved by the working pairing — the device now associates and stays paired.
 - `getFileDescriptor()` public-in-stubs verified statically; runtime confirmation happened
