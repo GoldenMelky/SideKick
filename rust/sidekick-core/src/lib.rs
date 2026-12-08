@@ -10,6 +10,7 @@ mod apple_auth;
 mod canonical_pair;
 mod device;
 mod errors;
+mod ipa;
 mod model_names;
 mod pairing;
 
@@ -30,6 +31,10 @@ pub use crate::apple_auth::{
     AppleAccountInfo, TwoFactorBridge, apple_login, apple_logout, apple_restore_session,
     apple_test_anisette,
 };
+
+// IPA library (M3): `IpaInfo`/`IpaEditSpec` and the two operations are
+// referenced by the scaffolding from the crate root.
+pub use crate::ipa::{IpaEditSpec, IpaInfo, ipa_edit, ipa_parse};
 
 /// Smoke-test function: proves the Rust -> Kotlin FFI pipeline end to end.
 pub fn core_version() -> String {

@@ -55,6 +55,13 @@ sha2 = { version = "0.10", features = ["oid"] }
 x509-cert = { version = "0.2", default-features = false, features = ["builder", "pem"] }
 # CertificateDer for PairingFile assembly (re-exported by rustls::pki_types).
 rustls-pki-types = "1"
+# IPA library (M3): read/rebuild the IPA ZIP and Apple's CgBI PNGs.
+# `zip` is already in the graph through isideload with the same deflate
+# feature set; `flate2`'s zlib-rs backend matches the one zip enables and
+# keeps a single pure-Rust implementation (no C zlib cross-compile).
+zip = { version = "8.6", default-features = false, features = ["deflate"] }
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+crc32fast = "1"
 
 [target.'cfg(target_os = "android")'.dependencies]
 android_logger = "0.15"
@@ -63,3 +70,6 @@ android_logger = "0.15"
 # Same version idevice resolves to (unified by cargo); used only to build
 # dummy pairing records in tests.
 rustls = "0.23"
+# Independent PNG decoder used only by the IPA icon tests (host builds; the
+# Android library embeds our own tiny encoder, not this crate).
+png = "0.18"

@@ -60,6 +60,25 @@ namespace sidekick {
     /// and the UI state is the Kotlin side's job.
     [Throws=SidekickError]
     void apple_logout(string storage_dir);
+
+    /// Parses an IPA: display name, bundle id, version, build, minimum iOS
+    /// version, size and the largest bundled icon converted to a standard
+    /// PNG (empty when the app only has `Assets.car` icons). Read-only.
+    [Throws=SidekickError]
+    IpaInfo ipa_parse(string ipa_path);
+
+    /// Rebuilds `original_ipa_path` with `spec` applied and writes the new
+    /// archive to `output_ipa_path` (the caller supplies a temporary path and
+    /// renames it on success). The original file is never modified.
+    /// `custom_icon_path` is an optional standard PNG that replaces the icon
+    /// files listed in `Info.plist`; pass an empty string to keep them.
+    [Throws=SidekickError]
+    IpaInfo ipa_edit(
+        string original_ipa_path,
+        string output_ipa_path,
+        string custom_icon_path,
+        IpaEditSpec spec
+    );
 };
 
 /// Classification of every failure crossing the FFI boundary. Kotlin maps
@@ -91,6 +110,10 @@ enum SidekickError {
     "NotSignedIn",
     /// The anisette service failed or is unreachable.
     "AnisetteError",
+    /// The IPA is malformed or the requested edit cannot be applied.
+    "IpaError",
+    /// The app's icons live in `Assets.car`; icon replacement is unsupported.
+    "IpaIconUnsupported",
     /// Anything else (serialization, filesystem, ...).
     "Internal",
 };
@@ -207,4 +230,55 @@ dictionary AppleAccountInfo {
     /// Kotlin side encrypts it at rest with the Android Keystore; Rust
     /// never sees the password again.
     bytes session_blob;
+};
+
+/// Metadata read from an IPA (every value comes from the archive; missing
+/// optional keys yield empty strings, never fabricated defaults).
+dictionary IpaInfo {
+    /// `CFBundleDisplayName`, else `CFBundleName`, else the `.app` name.
+    string display_name;
+    /// `CFBundleIdentifier` (the app's original id).
+    string bundle_id;
+    /// `CFBundleShortVersionString` (empty when missing).
+    string version;
+    /// `CFBundleVersion` (empty when missing).
+    string build_number;
+    /// `MinimumOSVersion` (empty when missing).
+    string min_ios_version;
+    /// Size of the IPA file in bytes.
+    u64 size_bytes;
+    /// The largest bundled icon as a standard PNG (iOS CgBI icons are
+    /// converted); empty when only `Assets.car` icons exist or none is found.
+    bytes icon_png;
+};
+
+/// Requested IPA edits (see `ipa_edit`). Blank version/build/min iOS keep the
+/// original values; removals and file sharing are applied to `Info.plist`.
+dictionary IpaEditSpec {
+    /// New display name (must not be blank).
+    string display_name;
+    /// Bundle id used when `auto_generate_bundle_id` is false.
+    string bundle_id;
+    /// Derive the bundle id from the original id plus a deterministic
+    /// suffix of `team_id` (first five alphanumerics).
+    boolean auto_generate_bundle_id;
+    /// Signed-in team id; required only for auto-generation.
+    string team_id;
+    /// New version; blank keeps the original.
+    string version;
+    /// New build number; blank keeps the original.
+    string build_number;
+    /// New minimum iOS version; blank keeps the original.
+    string min_ios_version;
+    /// Drop `PlugIns/`, `Extensions/` and `Watch/`.
+    boolean remove_extensions;
+    /// Remove `UISupportedDevices`.
+    boolean remove_device_limit;
+    /// Set `UIFileSharingEnabled` + `LSSupportsOpeningDocumentsInPlace`.
+    boolean enable_file_sharing;
+    /// Signing-time entitlement (validated in M3, applied in M4).
+    boolean force_debug_mode;
+    /// Extra entitlements as a plist/XML dictionary fragment (validated in
+    /// M3, applied in M4).
+    string extra_entitlements;
 };

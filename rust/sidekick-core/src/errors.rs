@@ -36,6 +36,11 @@ pub enum SidekickError {
     NotSignedIn,
     /// The anisette service failed or is unreachable.
     AnisetteError,
+    /// The IPA is malformed or the requested edit cannot be applied.
+    IpaError,
+    /// The app's icons live in `Assets.car`, so an icon replacement cannot
+    /// be applied without compiling an asset catalog.
+    IpaIconUnsupported,
     /// Anything else (serialization, filesystem, ...).
     Internal,
 }
@@ -55,6 +60,8 @@ impl std::fmt::Display for SidekickError {
             SidekickError::NetworkError => "NetworkError",
             SidekickError::NotSignedIn => "NotSignedIn",
             SidekickError::AnisetteError => "AnisetteError",
+            SidekickError::IpaError => "IpaError",
+            SidekickError::IpaIconUnsupported => "IpaIconUnsupported",
             SidekickError::Internal => "Internal",
         };
         f.write_str(name)
