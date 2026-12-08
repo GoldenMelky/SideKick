@@ -109,7 +109,9 @@ class RealSideloadCore(context: Context) : SideloadCore {
     override val renewalHistory: StateFlow<List<RenewalHistoryItem>> = MutableStateFlow(emptyList())
 
     private val _anisetteUrl = MutableStateFlow(
-        prefs.getString(KEY_ANISETTE_URL, DEFAULT_ANISETTE_URL) ?: DEFAULT_ANISETTE_URL
+        normalizeAnisetteUrl(
+            prefs.getString(KEY_ANISETTE_URL, DEFAULT_ANISETTE_URL) ?: DEFAULT_ANISETTE_URL
+        )
     )
     override val anisetteUrl: StateFlow<String> = _anisetteUrl.asStateFlow()
 
@@ -155,16 +157,10 @@ class RealSideloadCore(context: Context) : SideloadCore {
     // ---- lifecycle ----
 
     init {
-        // Bootstrap (background, never crashes the app): TLS verifier init
-        // must happen before any Rust network call, then the saved Apple
-        // session is restored if present. The smoke test proves the native
-        // library loads and the FFI pipeline works.
+        // Bootstrap (background, never crashes the app): the smoke test
+        // proves the native library loads and the FFI pipeline works, then
+        // the saved Apple session is restored if present.
         scope.launch {
-            try {
-                TlsBootstrap.init(appContext)
-            } catch (t: Throwable) {
-                Log.e(TAG, "bootstrap TLS fallito: le chiamate Apple falliranno", t)
-            }
             try {
                 Log.i(TAG, "sidekick-core versione: ${coreVersion()}")
             } catch (t: Throwable) {
@@ -513,12 +509,6 @@ class RealSideloadCore(context: Context) : SideloadCore {
         if (email.isBlank() || password.isEmpty()) {
             return@withContext failure("Inserisci email e password dell'Apple ID.")
         }
-        try {
-            TlsBootstrap.init(appContext)
-        } catch (t: Throwable) {
-            Log.e(TAG, "TLS bootstrap fallito prima del login", t)
-            return@withContext failure("Inizializzazione TLS fallita: riavvia l'app e riprova.")
-        }
 
         // The 2FA callback runs synchronously on the FFI thread that blocks
         // in `appleLogin`; the contract's prompt is suspend, so it is driven
@@ -593,8 +583,7 @@ class RealSideloadCore(context: Context) : SideloadCore {
                 return@withContext failure("Inserisci un URL del servizio anisette.")
             }
             try {
-                TlsBootstrap.init(appContext)
-                appleTestAnisette(url)
+                appleTestAnisette(normalizeAnisetteUrl(url))
                 Result.success(Unit)
             } catch (e: SidekickException) {
                 Log.w(TAG, "test anisette fallito: ${e.italianMessage()}")
@@ -638,7 +627,7 @@ class RealSideloadCore(context: Context) : SideloadCore {
 
     override suspend fun setAnisetteUrl(url: String): Result<Unit> =
         withContext(Dispatchers.IO) {
-            val trimmed = url.trim()
+            val trimmed = normalizeAnisetteUrl(url)
             if (trimmed.isEmpty()) {
                 return@withContext failure("L'URL del servizio anisette non può essere vuoto.")
             }
@@ -661,6 +650,14 @@ class RealSideloadCore(context: Context) : SideloadCore {
         const val DEFAULT_ANISETTE_URL = "https://ani.sidestore.io"
     }
 }
+
+/**
+ * Normalizes a user-entered anisette base URL: trims whitespace and every
+ * trailing slash. The provider appends `/v3/...` to the base, so a trailing
+ * slash produced a double slash on device (`https://ani.sidestore.io//v3/...`)
+ * and the request failed. Rust normalizes too (defense in depth).
+ */
+private fun normalizeAnisetteUrl(raw: String): String = raw.trim().trimEnd('/')
 
 /** Maps Rust error variants to Italian user-facing messages (payload-free by design). */
 private fun SidekickException.italianMessage(): String = when (this) {
