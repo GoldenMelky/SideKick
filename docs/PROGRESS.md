@@ -787,7 +787,105 @@ User's manual test with `https://ani.iloader.app` and a real free Apple ID:
   The login form stays usable. **COMPILES-ONLY** until a saved session exists again (the app
   data was wiped during the lag investigation).
 
-**M2 acceptance: PASSED on real hardware.** (M3 not started, awaiting the user's confirmation.)
+**M2 acceptance: PASSED on real hardware.** (M3 implemented and verified on device — see below.)
+
+### M3 implementation — IPA library (2026-12-08)
+
+**Rust core — new module `sidekick-core/src/ipa.rs` (commit `012a15b`):**
+
+- UDL: `IpaInfo` + `IpaEditSpec` dictionaries, the `ipa_parse` / `ipa_edit` operations and two
+  new flat error variants (`IpaError`, `IpaIconUnsupported`). No secret ever travels in an error
+  (flat enum, diagnostics logged Rust-side).
+- `ipa_parse`: opens the ZIP, requires exactly ONE `Payload/<Name>.app/Info.plist` (zero or
+  several → error), reads `CFBundleDisplayName` (else `CFBundleName`, else the `.app` name),
+  `CFBundleIdentifier`, `CFBundleShortVersionString`, `CFBundleVersion`, `MinimumOSVersion`, the
+  file size and the largest icon.
+- Plists: binary and XML both parsed; edits PRESERVE the original format (binary stays binary,
+  XML stays XML). Apple's DOCTYPE in XML plists is accepted (test
+  `parses_xml_plist_with_the_apple_doctype`, commit `06703fa`).
+- Icons: iOS PNGs are "crushed" by pngcrush (a `CgBI` chunk, raw deflate IDAT, BGRA pixels,
+  premultiplied alpha) which Android cannot decode → decoded and re-encoded as a standard PNG.
+  Candidates come from `CFBundleIcons`/`CFBundleIcons~ipad`/`CFBundleIconFile` (fallback: any
+  `*icon*.png` at the app root), sorted by pixel area, first decodable wins. Apps whose icons
+  live only in `Assets.car` simply have no preview icon (honest empty, nothing fabricated).
+- `ipa_edit` NEVER touches the original: it rebuilds the archive at a caller-provided path.
+  Applied: display name; bundle id (manual, or auto = `<original>.` + the first five
+  alphanumerics of the team id — deterministic per account, and an error when no team is signed
+  in); version / build / min iOS (blank keeps the original); removal of `UISupportedDevices`;
+  `UIFileSharingEnabled` + `LSSupportsOpeningDocumentsInPlace`; dropping `PlugIns/`,
+  `Extensions/`, `Watch/`; replacing every app-root icon PNG with the custom one; and rewriting
+  the bundle ids of the KEPT nested plists (`CFBundleIdentifier`,
+  `WKCompanionAppBundleIdentifier`, `WKAppBundleIdentifier`).
+- `get-task-allow` (force debug) and the extra entitlements are VALIDATED here but applied at
+  signing time (M4): they are entitlements-blob keys, not `Info.plist` keys.
+- Guard rails: 32 MiB cap per entry read into memory (a malformed archive cannot OOM the app),
+  the output path must differ from the original, bundle-id and entitlement-fragment validation,
+  and `IpaIconUnsupported` when a custom icon is requested but the app has no replaceable PNG
+  icon — never a silent no-op.
+- Deps: `zip` 8.6 (deflate), `flate2` with the zlib-rs backend (the same one `zip` enables: one
+  pure-Rust implementation, no C zlib to cross-compile), `crc32fast`; `png` 0.18 is a
+  dev-dependency used only by the host icon tests.
+
+**Kotlin — `RealSideloadCore` (commit `2275d40`):**
+
+- Layout `filesDir/ipas/<id>/`: `original.ipa` (immutable copy made through `ContentResolver`,
+  staged as `.tmp` then renamed — the SAF grant is transient and must not be needed later),
+  `edited.ipa` (created ONLY by a real edit), `icon.png`, optional `custom_icon.png`.
+- `importIpa`: copy → `ipa_parse` → write `icon.png` → prepend to the library. Every failure
+  path deletes the half-created directory, so a failed import never leaves a ghost entry.
+- `editIpa`: validates the display name and the bundle id client-side, requires a signed-in team
+  for auto-generation, converts the picked image to a standard PNG (max 1024 px, `BitmapFactory`
+  + sampling) and calls `ipa_edit` into `edited.ipa.tmp` → rename.
+- `resetAppToOriginal`: re-parses the pristine `original.ipa`, deletes `edited.ipa` +
+  `custom_icon.png`, restores the metadata and the default edit flags.
+- `deleteApp`: removes the app directory (canonical path checked to stay inside `ipas/`) and the
+  library entry.
+- `setAppActive`: max 3 active apps on FREE **and** on a signed-out account (conservative);
+  `Result.failure` with an Italian explanation on the 4th. DEVELOPER accounts are unlimited.
+- Persistence: `files/ipas/library.json` (version 1) written atomically (tmp + rename) and
+  loaded at startup; entries whose `original.ipa` disappeared are dropped (nothing recoverable);
+  a corrupt JSON is preserved as `library.json.corrupt` instead of being silently lost.
+- Two new Italian messages (`IpaException`, `IpaIconUnsupported`) in `italianMessage()`.
+
+**On-device verification (commit `be88389`)** — instrumented tests driving the real
+Kotlin → FFI → Rust path with SYNTHETIC IPAs (`IpaTestFixtures`: hand-rolled ZIP + PNG encoder,
+XML plists with Apple's DOCTYPE), so no Apple credentials and no copyrighted content are needed:
+
+- `importEditResetAndDelete`: metadata parsed, the copied `original.ipa` is byte-identical
+  (SHA-256), the extracted icon decodes as a PNG, the edit lands in `edited.ipa` (new plist
+  values, `PlugIns/` dropped, `UISupportedDevices` gone, file-sharing keys set) while the
+  original stays byte-identical, reset restores everything, delete removes the directory.
+- `freeAccountRejectsTheFourthActiveApp`: 3 activations succeed, the 4th fails with the Italian
+  free-limit message, deactivating one frees a slot.
+- `librarySurvivesARestart`: a second `RealSideloadCore` instance reads the library back from
+  `library.json`.
+- `rejectsAFileThatIsNotAnIpa`: a non-ZIP file fails with an Italian message and adds nothing.
+
+**Verification (M3):**
+
+- Host: `cargo test --workspace` — 35 lib tests pass (10 new `ipa::`) + 12 doctests, 0 failures;
+  1 ignored (real credentials, never run by the agent). `cargo clippy --workspace --all-targets`
+  — 0 warnings.
+- Android: `./gradlew testDebugUnitTest assembleDebug` — BUILD SUCCESSFUL.
+- Device (Pixel 8, Android 17 / API 37, Wi-Fi adb `192.168.188.65:5555`):
+  `./gradlew connectedDebugAndroidTest` — **5 tests, 0 failures** (the 4 M3 tests + the
+  pre-existing `useAppContext`). **VERIFIED on real hardware.**
+- Reinstalled + launched: no `FATAL EXCEPTION` / `Fatal signal`; logcat only
+  `sidekick-core versione: 0.1.0`. The App tab renders the empty-library state
+  (`Nessun file IPA importato`, verified with `uiautomator dump`) — the real core's empty list,
+  not a crash. The instrumented tests clean up after themselves (`files/ipas` empty again).
+
+**M3 limitations (honest labels):**
+
+- Icon replacement is impossible for apps whose icons are compiled into `Assets.car` → dedicated
+  `IpaIconUnsupported` error instead of a silent no-op (no asset-catalog writer in scope).
+- `get-task-allow` / extra entitlements: validated in M3, APPLIED in M4 (signing).
+- Only synthetic IPAs were tested: no real-world App Store IPA has been parsed (no copyrighted
+  content in the repo, and FairPlay-encrypted binaries are out of scope until M4).
+- The 3-app limit keys off the signed-in account type; a signed-out account gets the conservative
+  FREE limit.
+- `library.json` and the IPAs are plaintext in app-private storage (Keystore encryption = M6).
+- `sizeMb` is rounded to one decimal, so an archive below 0.05 MB reports `0.0`.
 
 ## Open issues
 
@@ -801,6 +899,11 @@ User's manual test with `https://ani.iloader.app` and a real free Apple ID:
 - M2: `ListAppIdsResponse.max_quantity` semantics unverified → `weeklyAppIdsMax` pinned to 10.
 - M2: anisette state + session-adjacent files are plaintext 0600 (Keystore encryption = M6);
   pairing records likewise (M1 open item, unchanged).
+- M3: no asset-catalog writer → an icon replacement on an `Assets.car`-only app is refused with
+  `IpaIconUnsupported` (by design, but it is a functional gap for modern IPAs).
+- M3: `get-task-allow` / extra entitlements are validated but not applied yet (M4 signing).
+- M3: only synthetic IPAs exercised on device; a real App Store IPA (FairPlay-encrypted binary,
+  `Assets.car` icons, large size) is untested until the user's manual test in M4.
 - None blocking for M1. The earlier user-reported bugs (permission persistence; "Associa" with null
   handle) are resolved by the working pairing — the device now associates and stays paired.
 - `getFileDescriptor()` public-in-stubs verified statically; runtime confirmation happened
