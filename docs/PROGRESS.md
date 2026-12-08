@@ -625,6 +625,28 @@ closes the short-lived connection (RST, normal), developer-mode status read.
   credentials never logged; the agent does NOT run it (lockout risk). It covers login → real
   team/blob assertions → blob restore → logout cleanup.
 
+### M2 delivery (2026-12-08)
+
+- `./gradlew testDebugUnitTest assembleDebug` — **VERIFIED** BUILD SUCCESSFUL (unit tests pass).
+- Installed on the Wi-Fi device (`192.168.188.65:5555`), launched (PID 16541): **VERIFIED** —
+  process alive, 0 `FATAL EXCEPTION` / `Fatal signal` in logcat.
+- New M2 native pipeline **VERIFIED on device**: `libsidekick_core.so` (11.9 MB) loads; logcat
+  `SideKickCore: verificatore TLS di piattaforma inizializzato` — the rustls-platform-verifier
+  JNI bootstrap (TlsBootstrap) succeeded on real hardware — then `sidekick-core versione: 0.1.0`
+  (JNA/UniFFI pipeline intact).
+- Session restore on a fresh install: no saved session → silent no-op (correct); the blob-restore
+  path gets exercised by the manual login test.
+- Apple login itself: NOT testable by the agent (real credentials, lockout risk) — **COMPILES-ONLY**
+  until the user's manual test; the exact checklist is in the delivery report.
+- The phone sat on a secure lock screen at delivery time (not adb-bypassable by design); the
+  account-card UI verification is left to the manual test.
+- Honesty note (pre-existing UI, NOT changed — UI rule): `AccountViewModel.testAnisette` shows
+  "Server Anisette v3 operativo (latenza 42ms)" — the 42 ms is fabricated by the original
+  scaffold (the contract returns `Result<Unit>`; there is no latency to report). Proposed one-line
+  fix (drop the parenthetical, `AccountViewModel.kt:141`): awaiting the user's go-ahead.
+- Pushed to `origin/feat/real-core`: `2018a2f` `232f4fa` `ddea9b5` `66f57db` `fd51846` + the
+  delivery commit.
+
 ## Open issues
 
 - M2: 2FA binary-contract limitations (documented in `sidekick.udl` + `apple_auth/mod.rs`):
