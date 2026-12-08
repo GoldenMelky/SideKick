@@ -25,7 +25,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use isideload::anisette::remote_v3::RemoteV3AnisetteProvider;
-use isideload::anisette::{AnisetteDataGenerator, AnisetteProvider};
+use isideload::anisette::{AnisetteClientInfo, AnisetteDataGenerator, AnisetteProvider};
 use isideload::auth::apple_account::{
     AppleAccount, TwoFactorCallbackParams, TwoFactorCallbackResponse,
 };
@@ -175,6 +175,15 @@ fn normalize_anisette_url(raw: &str) -> String {
     raw.trim().trim_end_matches('/').to_string()
 }
 
+/// Client identity sent to GrandSlam (`X-Mme-Client-Info` + `User-Agent`).
+/// Upstream isideload hardcodes it since 2026-12-03 (commit `a0742ec`) because
+/// the public anisette servers still advertise outdated identities and
+/// GrandSlam rejects those. SideKick applies it to the login/restore provider
+/// only: `apple_test_anisette` must keep asking the server (that is the test).
+const ANISETTE_CLIENT_INFO: &str =
+    "<MacBookPro17,1> <Mac OS X;27.2.1;26B131> <com.apple.AuthKit/1 (com.apple.akd/1.0)>";
+const ANISETTE_USER_AGENT: &str = "akd/1.0 CFNetwork/3896.200.61 Darwin/27.2.0";
+
 /// Builds the anisette provider + storage for one flow. The provider keeps
 /// its state in `storage_dir` (files 0600; encrypted at rest in M6).
 fn anisette_provider(
@@ -185,11 +194,15 @@ fn anisette_provider(
     // The serial number is inert in RemoteV3AnisetteProvider (stored, but no
     // request path reads it — verified in the vendored source); SideKick has
     // no device serial at login time, so an empty string is honest.
-    RemoteV3AnisetteProvider::new(
+    let provider = RemoteV3AnisetteProvider::new(
         &normalize_anisette_url(anisette_url),
         Box::new(storage),
         String::new(),
-    )
+    )?;
+    Ok(provider.set_client_info_override(Some(AnisetteClientInfo {
+        client_info: ANISETTE_CLIENT_INFO.to_string(),
+        user_agent: ANISETTE_USER_AGENT.to_string(),
+    })))
 }
 
 /// Login + enrichment as one async flow (single `block_on`, single lock
