@@ -5,6 +5,12 @@ Rust core that talks to the device directly (USB or Wi-Fi lockdown) and to
 Apple's developer services for code signing. Built milestone by milestone per
 `docs/SPEC.md`.
 
+## Download
+
+Prebuilt debug APK (unsigned by release, installed with your own debug key):
+see the [Releases page](https://github.com/GoldenMelky/SideKick/releases) —
+`app-debug.apk` plus screenshots. Or build from source below.
+
 ## Stack
 
 - **Android**: Kotlin, Jetpack Compose, WorkManager, Android Keystore
