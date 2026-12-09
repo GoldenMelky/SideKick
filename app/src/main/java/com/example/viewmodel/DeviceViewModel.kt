@@ -117,7 +117,9 @@ class DeviceViewModel(
         if (current.isLoading || current.isUninstalling) return
         viewModelScope.launch {
             _appsState.value = current.copy(isLoading = true, lastError = null)
-            val result = core.listInstalledApps(deviceId, _appsState.value.showSystemApps)
+            // The core expects `userOnly`: showSystemApps=true must ask for
+            // ALL apps, so the flag has to be inverted here.
+            val result = core.listInstalledApps(deviceId, !_appsState.value.showSystemApps)
             _appsState.value = result.fold(
                 onSuccess = { apps ->
                     _appsState.value.copy(
