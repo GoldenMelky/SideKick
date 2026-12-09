@@ -34,6 +34,10 @@ milestone: riepilogo.
 - **M15 (da verificare da lì)**: l'import reale del .p12 in AltStore/SideStore/LiveContainer e il formato di `not_after` (Display di x509-cert, presumibilmente RFC3339). Piano di test: (1) loggato → Account → "Esporta .p12": dialog con account/seriale/scadenza/password; (2) "Copia" → snackbar; (3) salva col picker di sistema → .p12 leggibile; (4) importalo in AltStore su PC con la password copiata → deve funzionare; (5) riimporta il .p12 in SideKick stesso (Certificati → Importa) → round-trip; (6) non loggato → pulsante disabilitato.
 - **M15 (LiveContainer)**: il .p12 è il formato standard che i tool citati consumano; SideKick NON inietta il certificato nei bundle delle altre app (spettativa del tool destinatario).
 
+- **M16 (conseguenza)**: da ora in poi l'app ha UN solo core (quello reale). Eventuali test UI-isolati in futuro richiederanno test strumentali o build dedicate, non più un Fake nel codice di produzione.
+- **M16 (nome fuorviante)**: il pulsante «Segna come attiva» nella schermata Dispositivo RESTA: despite del testTag/stringa con "simulate", invoca il core reale (`revealDeveloperMode`) — è un'azione vera, non una simulazione.
+- **M16 (da verificare da lì)**: la schermata Dispositivo ora mostra solo le istruzioni di onboarding quando nessun iPad USB è connesso (niente più pulsanti per vedere la UI connessa a occhio). Piano: (1) senza device → empty state con i 3 step; (2) Account → Impostazioni avanzate: non più switch «Simula errori casuali»; (3) build di Release senza `-PuseFake` (l'flag non esiste più) → si avvia col core reale.
+
 ## Note prese al 2026-12-09 (conferme utente)
 
 - Punto 10: interpretazione (a)+(b) — rimuovere FakeSideloadCore/`-PuseFake` e i comportamenti simulati visibili.
