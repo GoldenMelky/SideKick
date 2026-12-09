@@ -87,6 +87,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -157,6 +158,18 @@ class RealSideloadCore(
     private val _installedBundles = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
     override val installedBundles: StateFlow<Map<String, Set<String>>> =
         _installedBundles.asStateFlow()
+
+    /**
+     * M12: multi-account registry (accounts.json) + per-account namespaces
+     * (session blob + Rust auth state dir, keyed by sha256 of the email).
+     * The registry stores only emails and timestamps — never secrets.
+     */
+    private val accountsRegistryFile: File = File(appContext.filesDir, "accounts.json")
+    private val accountSessionsDir: File =
+        File(appContext.filesDir, "secure/accounts").apply { mkdirs() }
+    private val accountRegistryLock = Any()
+    private val accountRecords = mutableListOf<AccountRecord>()
+    private var activeEmail: String? = null
 
     /**
      * Registry of known paired Wi-Fi devices (M5.3), persisted so the
@@ -261,6 +274,7 @@ class RealSideloadCore(
         // to read synchronously.
         loadDevicePrefs()
         loadInstalledCache()
+        loadAccountRegistry()
 
         // Bootstrap (background, never crashes the app): the smoke test
         // proves the native library loads and the FFI pipeline works, then
@@ -811,6 +825,143 @@ class RealSideloadCore(
 
     override suspend fun refreshInstalledBundles(deviceId: String): Result<Int> =
         updateInstalledCache(deviceId)
+
+    // ---- M12: multi-account storage namespaces ----
+
+    /** One registered Apple account (registry entry, no secrets). */
+    private data class AccountRecord(val email: String, val addedAtMs: Long)
+
+    /** sha256 hex of the email: stable per-account namespace suffix. */
+    private fun accountHash(email: String): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(email.lowercase().toByteArray())
+            .joinToString("") { "%02x".format(it) }
+
+    /** Per-account session vault file (Keystore-encrypted, as before). */
+    private fun accountSessionFile(email: String): File =
+        File(accountSessionsDir, "${accountHash(email)}.session")
+
+    /** Per-account Rust auth/state directory. */
+    private fun accountAppleDir(email: String): File =
+        File(appleDir, accountHash(email)).apply { mkdirs() }
+
+    /** The active account email, or null (legacy layout or signed out). */
+    private fun activeAccountEmail(): String? =
+        synchronized(accountRegistryLock) { activeEmail }
+
+    /** Storage dir for signing/restore: active account, or legacy root. */
+    private fun accountStorageDirForActive(): File =
+        activeAccountEmail()?.let { accountAppleDir(it) } ?: appleDir
+
+    /**
+     * Session blob of the active account (per-account file), falling back
+     * to the legacy single file while no account is registered yet.
+     */
+    private fun loadActiveSessionBlob(): ByteArray? {
+        val email = activeAccountEmail()
+        if (email == null) {
+            return try {
+                sessionVault.load()
+            } catch (t: Throwable) {
+                Log.e(TAG, "lettura sessione salvata fallita", t)
+                null
+            }
+        }
+        val file = accountSessionFile(email)
+        if (!file.exists()) return null
+        return try {
+            SessionVault(file).load()
+        } catch (t: Throwable) {
+            Log.e(TAG, "lettura sessione account fallita", t)
+            null
+        }
+    }
+
+    /** Adds (or refreshes) [email] in the registry and makes it active. */
+    private fun registerAccount(email: String, activate: Boolean) {
+        if (email.isEmpty()) return
+        synchronized(accountRegistryLock) {
+            val existing = accountRecords.indexOfFirst { it.email == email }
+            if (existing < 0) {
+                accountRecords.add(AccountRecord(email, System.currentTimeMillis()))
+            }
+            if (activate) activeEmail = email
+            persistAccountRegistry()
+        }
+    }
+
+    /** Removes [email] from the registry (logout); state cleanup is separate. */
+    private fun removeAccount(email: String) {
+        synchronized(accountRegistryLock) {
+            accountRecords.removeAll { it.email == email }
+            if (activeEmail == email) activeEmail = null
+            persistAccountRegistry()
+        }
+    }
+
+    /** Loads accounts.json; a corrupt file is preserved (same policy). */
+    private fun loadAccountRegistry() {
+        try {
+            if (!accountsRegistryFile.isFile) return
+            val root = JSONObject(accountsRegistryFile.readText())
+            activeEmail = root.optString("activeEmail").takeIf { it.isNotEmpty() }
+            val arr = root.optJSONArray("accounts") ?: return
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val email = obj.optString("email")
+                if (email.isEmpty()) continue
+                accountRecords.add(AccountRecord(email, obj.optLong("addedAtMs")))
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "lettura accounts.json fallita (file conservato)", t)
+            runCatching {
+                accountsRegistryFile.renameTo(File(appContext.filesDir, "accounts.json.corrupt"))
+            }
+        }
+    }
+
+    /** Persists the registry atomically (tmp + rename); no secrets inside. */
+    private fun persistAccountRegistry() {
+        try {
+            val arr = JSONArray()
+            for (rec in accountRecords) {
+                arr.put(JSONObject().put("email", rec.email).put("addedAtMs", rec.addedAtMs))
+            }
+            val document = JSONObject()
+                .put("version", ACCOUNTS_REGISTRY_VERSION)
+                .put("activeEmail", activeEmail ?: JSONObject.NULL)
+                .put("accounts", arr)
+            val tmp = File(appContext.filesDir, "accounts.json.tmp")
+            tmp.writeText(document.toString())
+            replaceFile(tmp, accountsRegistryFile)
+        } catch (t: Throwable) {
+            Log.e(TAG, "salvataggio accounts.json fallito", t)
+        }
+    }
+
+    /**
+     * One-shot migration from the pre-multi-account layout: moves the loose
+     * legacy state files into the account namespace and adopts the legacy
+     * session blob. Files are moved (renamed), never logged.
+     */
+    private fun migrateLegacyState(email: String) {
+        val target = accountAppleDir(email)
+        runCatching {
+            appleDir.listFiles()?.forEach { f ->
+                if (f.isFile) f.renameTo(File(target, f.name))
+            }
+        }
+        val accountFile = accountSessionFile(email)
+        if (!accountFile.exists()) {
+            runCatching {
+                val legacy = sessionVault.load()
+                if (legacy != null) {
+                    SessionVault(accountFile).save(legacy)
+                    sessionVault.clear()
+                }
+            }
+        }
+    }
 
     /** Loads the paired Wi-Fi device registry; corrupt file is preserved. */
     private fun loadWirelessRecords() {
@@ -1449,17 +1600,22 @@ class RealSideloadCore(
      * in again): no silent defaults, no automatic retries against Apple.
      */
     private suspend fun restoreSavedSession() {
-        val blob = try {
-            sessionVault.load()
-        } catch (t: Throwable) {
-            Log.e(TAG, "lettura sessione salvata fallita", t)
-            return
-        } ?: return // no saved session
+        val email = activeAccountEmail()
+        val blob = loadActiveSessionBlob() ?: return // no saved session
 
         _isRestoringSession.value = true
         try {
-            val info = appleRestoreSession(blob, _anisetteUrl.value, appleDir.path)
+            // M12: restore from the account namespace; the legacy single
+            // layout still works until migrated on success.
+            val storageDir = email?.let { accountAppleDir(it) } ?: appleDir
+            val info = appleRestoreSession(blob, _anisetteUrl.value, storageDir.path)
             _account.value = info.toAppleAccount(isSignedIn = true)
+            if (email == null) {
+                // Legacy blob: adopt it into the registry and move the
+                // loose legacy state files into the account namespace.
+                registerAccount(info.email, activate = true)
+                migrateLegacyState(info.email)
+            }
             Log.i(TAG, "sessione Apple ripristinata")
         } catch (e: SidekickException) {
             // Honest failure: stay signed out, keep the blob.
@@ -1510,16 +1666,19 @@ class RealSideloadCore(
         }
 
         try {
-            val info = appleLogin(email, password, _anisetteUrl.value, appleDir.path, bridge)
+            // M12: login writes into the per-account namespace.
+            val accountDir = accountAppleDir(email)
+            val info = appleLogin(email, password, _anisetteUrl.value, accountDir.path, bridge)
             val account = info.toAppleAccount(isSignedIn = true)
             try {
-                sessionVault.save(info.sessionBlob)
+                SessionVault(accountSessionFile(info.email)).save(info.sessionBlob)
             } catch (t: Throwable) {
                 // Login succeeded but the blob could not be persisted: the
                 // next start asks for the password again. Never fail the
                 // login for this.
                 Log.e(TAG, "salvataggio sessione cifrata fallito", t)
             }
+            registerAccount(info.email, activate = true)
             _account.value = account
             Log.i(TAG, "login Apple riuscito")
             Result.success(account)
@@ -1594,14 +1753,11 @@ class RealSideloadCore(
      * ID quota after a mutation. Never throws, never retries.
      */
     private suspend fun refreshAccountQuota() {
-        val blob = try {
-            sessionVault.load()
-        } catch (t: Throwable) {
-            Log.w(TAG, "refresh quota: sessione non leggibile", t)
-            return
-        } ?: return
+        val blob = loadActiveSessionBlob() ?: return
         try {
-            val info = appleRestoreSession(blob, _anisetteUrl.value, appleDir.path)
+            val email = activeAccountEmail()
+            val storageDir = email?.let { accountAppleDir(it) } ?: appleDir
+            val info = appleRestoreSession(blob, _anisetteUrl.value, storageDir.path)
             _account.value = info.toAppleAccount(isSignedIn = true)
             Log.i(TAG, "quota app-id aggiornata da Apple")
         } catch (t: Throwable) {
@@ -1662,12 +1818,7 @@ class RealSideloadCore(
             return@channelFlow
         }
 
-        val sessionBlob = try {
-            sessionVault.load()
-        } catch (t: Throwable) {
-            Log.e(TAG, "lettura sessione Apple fallita", t)
-            null
-        }
+        val sessionBlob = loadActiveSessionBlob()
         if (sessionBlob == null) {
             fail(
                 InstallStage.APPLE_LOGIN,
@@ -1720,7 +1871,7 @@ class RealSideloadCore(
                 handle.installApp(
                     sessionBlob,
                     _anisetteUrl.value,
-                    appleDir.path,
+                    accountStorageDirForActive().path,
                     ipaPath.path,
                     app.extraEntitlements,
                     bridge,
@@ -2072,12 +2223,8 @@ class RealSideloadCore(
                 return@withContext failure(str(R.string.core_err_downloads_api))
             }
 
-            val sessionBlob = try {
-                sessionVault.load()
-            } catch (t: Throwable) {
-                Log.e(TAG, "lettura sessione Apple fallita", t)
-                null
-            } ?: return@withContext failure(str(R.string.core_err_session_unavailable))
+            val sessionBlob = loadActiveSessionBlob()
+                ?: return@withContext failure(str(R.string.core_err_session_unavailable))
 
             val ipaPath = effectiveIpa(app)
                 ?: return@withContext failure(str(R.string.core_err_ipa_file_missing))
@@ -2093,7 +2240,7 @@ class RealSideloadCore(
                 rustSignOnlyApp(
                     sessionBlob,
                     _anisetteUrl.value,
-                    appleDir.path,
+                    accountStorageDirForActive().path,
                     ipaPath.path,
                     app.extraEntitlements,
                     bridge,
@@ -2259,13 +2406,22 @@ class RealSideloadCore(
         // Kotlin owns the session blob + UI state; Rust clears the local
         // anisette state (best-effort: a cleanup failure never blocks the
         // logout, the state files are inert without the session).
+        // M12: logout removes only the ACTIVE account's data; other
+        // accounts keep their namespaced state untouched.
+        val email = activeAccountEmail()
         try {
-            sessionVault.clear()
+            if (email != null) {
+                SessionVault(accountSessionFile(email)).clear()
+                removeAccount(email)
+            } else {
+                sessionVault.clear()
+            }
         } catch (t: Throwable) {
             Log.w(TAG, "cancellazione sessione salvata fallita", t)
         }
         try {
-            appleLogout(appleDir.path)
+            val dir = email?.let { accountAppleDir(it) } ?: appleDir
+            appleLogout(dir.path)
         } catch (t: Throwable) {
             Log.w(TAG, "pulizia stato anisette fallita", t)
         }
@@ -2342,6 +2498,9 @@ class RealSideloadCore(
 
         /** Schema version of installed_bundles.json (M11). */
         const val INSTALLED_BUNDLES_VERSION = 1
+
+        /** Schema version of accounts.json (M12). */
+        const val ACCOUNTS_REGISTRY_VERSION = 1
 
         /** Schema version of wireless_devices.json. */
         const val WIRELESS_REGISTRY_VERSION = 1

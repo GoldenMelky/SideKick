@@ -25,9 +25,11 @@ import javax.crypto.spec.GCMParameterSpec
  * COMPILES-ONLY: the Keystore cannot be exercised in unit tests; the blob
  * format round-trip is tested Rust-side (`session_blob` tests).
  */
-class SessionVault(appContext: Context) {
+class SessionVault(private val file: File) {
 
-    private val file: File = File(appContext.filesDir, "secure/account.session")
+    /** Legacy single-account location: `secure/account.session`. */
+    constructor(appContext: Context) :
+        this(File(appContext.filesDir, "secure/account.session"))
 
     /** Encrypts and stores [plaintext]; throws on any Keystore/IO failure. */
     @Throws(Exception::class)
