@@ -19,7 +19,7 @@ Full history (M0–M3 research, debugging logs, evidence): `docs/PROGRESS.md` �
 | M2 Apple auth + anisette | DONE, VERIFIED on device | login, 2FA (trusted device), team/account type, session restore. Anisette default `https://ani.iloader.app` (`ani.sidestore.io` cannot provision) |
 | M3 IPA library | DONE, VERIFIED on device | import/edit/reset/delete, 3-active-apps limit; synthetic IPAs only |
 | M4 sign + install | DONE, VERIFIED on device | manual iPad test passed 2026-12-08 ("funziona perfettamente") |
-| M5 Wi-Fi + auto refresh | IN PROGRESS | M5.1–M5.2 done |
+| M5 Wi-Fi + auto refresh | DONE (phone-side VERIFIED) | delivered 2026-12-09; iPad-side Wi-Fi/manual checklist pending user |
 | M6 hardening | TODO | Keystore encryption of pairing records/anisette/library, README |
 
 ## Open issues / limitations (carry-over)
@@ -52,7 +52,7 @@ Goal and acceptance: `docs/SPEC.md` § M4. Order of `InstallStep`: APPLE_LOGIN, 
 - [x] **M5.3** `setDeviceAutoRefresh(deviceId, enabled)` + per-device flag persistence (contract already carries `autoRefreshEnabled`). Plus the Wi-Fi device registry (`wireless_devices.json`, paired devices only) with startup re-hydration: reachable devices come online over TCP, unreachable ones stay as honest offline entries. COMPILES-ONLY (persistence/restore paths need device + restart).
 - [x] **M5.4** `refreshAll()`: re-sign + reinstall active apps expiring within N days on reachable auto-refresh devices; fill `renewalHistory`. `install()` refactored into a shared `installFlow()` helper; history capped at 50, most-recent-first. COMPILES-ONLY (end-to-end refresh needs device + account, checked in M5.6).
 - [x] **M5.5** Background: WorkManager periodic worker + foreground service (Android 14+ type `dataSync`) + POST_NOTIFICATIONS; `RefreshSettingsStore` interface injected from the Application + minimum `WirelessViewModel` change (no `SideloadCore` changes). New package `com.example.background` (store/scheduler/worker/service/runner); `RealSideloadCore` takes the optional store and honours `wifiOnly` in refreshAll. COMPILES-ONLY (job firing + FGS need device, checked in M5.6).
-- [ ] **M5.6** DELIVERY per `docs/SPEC.md`, then STOP.
+- [x] **M5.6** DELIVERY per `docs/SPEC.md`, then STOP. Device check 2026-12-09 on Pixel 8: app launches without crashes, scheduler logs "pianificato ogni 12h", the periodic job fired and ran refreshAll end-to-end (honest FAILED event without Apple session), FGS started/stopped cleanly. iPad-side flows (NSD hit, TCP pairing, Wi-Fi install, real refresh) = user manual checklist.
 
 M5 design decisions:
 - `idevice` 0.1.68 ships `TcpProvider` (feature `tcp`): `IdeviceProvider` over `TcpStream` + stored `PairingFile` — wireless = lockdown TCP 62078, no new crate; enable the `tcp` feature in `sidekick-core/Cargo.toml`.
