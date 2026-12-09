@@ -80,3 +80,18 @@ Goal and acceptance: `docs/SPEC.md` § M6 — Italian error mapping, cancellatio
 M6 design notes:
 - Contract `LogLevel` = INFO/DEBUG/VERBOSE → Android logcat I/D/V; Rust `log` crate filtered by a `static AtomicU8` checked in a small custom `log::Log` impl writing via `android_log-sys` (keeps the "SideKickCore" tag).
 - Cancellation: the contract has no cancel API; "cancellation" = cooperative cancellation must work (collector cancel → flow stops, no swallowed `CancellationException`, no crashes from late FFI callbacks).
+
+## M7–M16 — improvement plan (user-confirmed 2026-12-09, `docs/Miglioramenti.md`)
+
+Order confirmed by the user; do not stop between milestones (user unreachable). Questions/tests go to `docs/FEEDBACK.md` (Italian), summarized at the end. UI rules: Material 3, mirror the current UI style, keep UI code clear and well-commented (another agent may rewrite it).
+
+- [ ] **M7** (punto 1) Install pipeline UI: emit STARTED **and** DONE per stage from the core (Certificado cache hit included), guaranteed stage closure in the UI, `LinearProgressIndicator` with real percentages for Signing/Upload/Installation instead of spinners.
+- [ ] **M8** (punto 7) Device management: research iTunes-replacement tools (iMazing, 3uTools, Apple Configurator) and decide the cut; implement installed-apps lookup (InstallationProxy), bulk uninstall, per-app storage (house_arrest). Contract: ADD-only allowed.
+- [ ] **M9** (punto 3) Reliable weekly app-id counter: Rust reports "new app id created vs reused", counter persisted with weekly reset, UI shows the real number.
+- [ ] **M10** (punto 9) i18n: extract strings to resources (IT default + EN), error mapper per-locale. Do before the big features.
+- [ ] **M11** (punto 2) Real per-device "installed" state: on connect, lookup installed bundle IDs, persist per-UDID map, refresh after install/uninstall, UI detail.
+- [ ] **M12** (punti 4+5a) Multi-account Apple + certificate library: per-account vault namespaces, account switcher UI, .p12/.pfx + PEM import with validation, signing-identity picker at install time (vendor patch if needed).
+- [ ] **M13** (punto 6) App store: JSON repo index (AltStore/esign/Scarlet-style sources), download + sha256 verify + import into library, provenance.
+- [ ] **M14** (punto 5b) Enterprise certificate sources (LAST): find a reliable, always-available source for recent leaked enterprise certs (esign/ksign/p12); integrate into the certificate library. Research source FIRST, only if the others are done.
+- [ ] **M15** (punto 8) JIT-less certificate export (LiveContainer-style): export the signing certificate in the format LiveContainer/jitless tooling consumes.
+- [ ] **M16** (punto 10) Remove simulations: delete FakeSideloadCore + `-PuseFake` + fake visible behaviours (pinned quota 10 etc.); adapt/remove affected unit tests.
