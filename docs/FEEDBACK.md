@@ -16,6 +16,7 @@ milestone: riepilogo.
 - **M9 (Conto → quota App ID)**: installa un'IPA mai installata prima → il contatore in schermata Account aumenta di 1 (in background, dopo l'installazione). Poi reinstalla la stessa app (stesso bundle id) → il contatore NON deve aumentare (App ID riusato). Se possibile verifica dopo ~7 giorni che si azzeri da solo.
 - **M10 (i18n)**: imposta la lingua del telefono in inglese → tutte le schermate, snackbar, errori e messaggi di installazione devono essere in inglese; tornando in italiano → italiano. Verifica in particolare: schermata Dispositivo (card "Installed apps"), errori di pairing, quota App ID.
 - **M10 — nota**: i log (console log nella schermata Installa e logcat) restano in italiano/inglese tecnico: non sono stringhe UI. Se un domani vuoi tradurli anche lì, dimmelo.
+- **M11 (Libreria → badge "Installata")**: connetti l'iPad via USB (o Wi-Fi) e vai su App: le librerie presenti sul dispositivo mostrano "Installata su N disp."; toccalo vedi i nomi dei dispositivi. Poi disinstalla un'app dal pulsante della card (o dalla schermata Dispositivo) → il badge deve sparire. Riavvia l'app → il badge deve restare (cache persistita) fino al prossimo refresh. Nota: il badge è best-effort: se la lettura al connessione fallisce (es. dispositivo bloccato) resta l'ultimo valore connu.
 
 ## Note prese al 2026-12-09 (conferme utente)
 
