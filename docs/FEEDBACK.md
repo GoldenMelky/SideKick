@@ -10,7 +10,8 @@ milestone: riepilogo.
 
 ## Test manuali richiesti
 
-- (nessuno per ora)
+- **M8 (Dispositivo → App installate)**: connetti un iPad via USB (il Wi-Fi è bloccato dal bug lockdown), apri la schermata Dispositivo: l'elenco app si carica; attiva "Mostra sistema" e verifica che compariscano le app di sistema; seleziona 1-2 app tue → Disinstalla → conferma → l'app sparisce dall'iPad e dalla lista. Verifica anche il caso offline (dispositivo scollegato nel mezzo → errore in italiano).
+- **M8 — decisione da confermare**: lo "spazio per app" non è fatto (nessuna API pubblica nei crate usati). Opzioni: (a) lasciarlo stare, (b) calcolare sommando i file del container via AFC (lento con app grosse), (c) investigare servizi privati. Quale preferisci?
 
 ## Note prese al 2026-12-09 (conferme utente)
 
