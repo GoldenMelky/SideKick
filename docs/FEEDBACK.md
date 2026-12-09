@@ -29,6 +29,11 @@ milestone: riepilogo.
 - **M13 (test su dispositivo)**: (1) aggiungi una sorgente con URL non http → errore in italiano; (2) aggiungi un indice valido → "Aggiorna catalogo" mostra le app con versione e dimensione; (3) scarica un'app → snackbar "importata in libreria" e compare in App; (4) se l'indice dichiara uno sha256 sbagliato → errore "Verifica sha256 fallita" e niente import; (5) dentro la cartella dell'app importata c'è `store-origin.json` con la provenienza (non mostrata in UI, volutamente).
 - **M13 (limite)**: il download ha un tetto di 512 MB e timeout 15s/60s (connessione/lettura): IPA più grandi o server lenti vengono rifiutati con errore onesto, non silenziosi.
 
+- **M15 (export) — cosa viene esportato**: l'identità di firma Apple dell'account attivo (quella che `sign_only_app` userebbe senza certificato importato selezionato), come PKCS#12. La password è il machine id (convenzione vendor per l'import in AltStore/SideStore): viene mostrata nel dialog con pulsante "Copia" e NON viene salvata da nessuna parte — se la perdi, riesporta.
+- **M15 (effetti sul portal)**: l'export usa lo stesso flusso della firma (`CertificateIdentity::retrieve` con comportamento `Revoke`): su account gratuiti può creare/ruotare il certificato da 7 giorni o revocare il più vecchio. È un'azione strettamente dell'utente, mai automatica né con retry.
+- **M15 (da verificare da lì)**: l'import reale del .p12 in AltStore/SideStore/LiveContainer e il formato di `not_after` (Display di x509-cert, presumibilmente RFC3339). Piano di test: (1) loggato → Account → "Esporta .p12": dialog con account/seriale/scadenza/password; (2) "Copia" → snackbar; (3) salva col picker di sistema → .p12 leggibile; (4) importalo in AltStore su PC con la password copiata → deve funzionare; (5) riimporta il .p12 in SideKick stesso (Certificati → Importa) → round-trip; (6) non loggato → pulsante disabilitato.
+- **M15 (LiveContainer)**: il .p12 è il formato standard che i tool citati consumano; SideKick NON inietta il certificato nei bundle delle altre app (spettativa del tool destinatario).
+
 ## Note prese al 2026-12-09 (conferme utente)
 
 - Punto 10: interpretazione (a)+(b) — rimuovere FakeSideloadCore/`-PuseFake` e i comportamenti simulati visibili.
