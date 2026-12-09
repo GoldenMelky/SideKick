@@ -134,6 +134,9 @@
     <string name="install_selector_app_empty">Select an app or import an IPA</string>
     <string name="install_selector_import_new">Import new</string>
     <string name="install_selector_device_title">Target device</string>
+    <string name="install_signing_title">Signing method</string>
+    <string name="install_signing_no_account">No Apple account configured</string>
+    <string name="install_signing_sources_empty">No enterprise source configured. Add one from the Store screen.</string>
     <string name="install_selector_device_empty">No paired device</string>
     <string name="install_btn_start">Sign and install</string>
     <string name="install_btn_sign_only">Sign and export IPA</string>

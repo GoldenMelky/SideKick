@@ -133,6 +133,9 @@
     <string name="install_selector_app_empty">Seleziona un\'app o importa un IPA</string>
     <string name="install_selector_import_new">Importa nuovo</string>
     <string name="install_selector_device_title">Dispositivo di destinazione</string>
+    <string name="install_signing_title">Metodo di firma</string>
+    <string name="install_signing_no_account">Nessun account Apple configurato</string>
+    <string name="install_signing_sources_empty">Nessuna sorgente enterprise configurata. Aggiungila dalla schermata Store.</string>
     <string name="install_selector_device_empty">Nessun dispositivo associato</string>
     <string name="install_btn_start">Firma e installa</string>
     <string name="install_btn_sign_only">Firma ed esporta IPA</string>

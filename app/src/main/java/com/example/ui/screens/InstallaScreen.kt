@@ -38,6 +38,8 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.TabletMac
 import androidx.compose.material.icons.filled.Terminal
@@ -51,6 +53,7 @@ import androidx.compose.material3.CircularProgressIndicator
 
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -79,13 +82,17 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.core.AppleAccountSummary
 import com.example.core.AppStatus
 import com.example.core.ConnectionType
 import com.example.core.Device
+import com.example.core.ImportedCertificate
 import com.example.core.InstallStage
 import com.example.core.InstallStep
 import com.example.core.IpaApp
+import com.example.core.RemoteCertificate
 import com.example.core.StepState
+import com.example.core.StoreSource
 import com.example.ui.components.AppIconAvatar
 import com.example.ui.components.SideKickErrorState
 import com.example.ui.components.SideKickLoadingState
@@ -141,6 +148,10 @@ fun InstallaRoute(
             }
             context.startActivity(Intent.createChooser(intent, null))
         },
+        onSelectSigningAccount = viewModel::selectSigningAccount,
+        onSelectSigningCertificate = viewModel::selectSigningCertificate,
+        onRefreshRemoteSigningCerts = viewModel::refreshRemoteSigningCerts,
+        onImportRemoteSigningCert = viewModel::importRemoteSigningCert,
         modifier = modifier
     )
 }
@@ -158,6 +169,11 @@ fun InstallaScreen(
     onToggleConsole: () -> Unit,
     onCopyLogs: (String) -> Unit,
     onShareLogs: (String) -> Unit,
+    // Item 8: signing-method bottom sheet (account + certificate).
+    onSelectSigningAccount: (String) -> Unit = {},
+    onSelectSigningCertificate: (String?) -> Unit = {},
+    onRefreshRemoteSigningCerts: (String) -> Unit = {},
+    onImportRemoteSigningCert: (RemoteCertificate) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (uiState.isLoading) {
@@ -167,6 +183,7 @@ fun InstallaScreen(
 
     var showAppPickerSheet by remember { mutableStateOf(false) }
     var showDevicePickerSheet by remember { mutableStateOf(false) }
+    var showSigningSheet by remember { mutableStateOf(false) }
 
     if (showAppPickerSheet) {
         ModalBottomSheet(onDismissRequest = { showAppPickerSheet = false }) {
@@ -305,6 +322,18 @@ fun InstallaScreen(
         }
     }
 
+    // Item 8: signing-method sheet (accounts + local/remote certificates).
+    if (showSigningSheet) {
+        SigningMethodSheet(
+            uiState = uiState,
+            onDismiss = { showSigningSheet = false },
+            onSelectAccount = onSelectSigningAccount,
+            onSelectCertificate = onSelectSigningCertificate,
+            onRefreshSource = onRefreshRemoteSigningCerts,
+            onImportRemoteCert = onImportRemoteSigningCert
+        )
+    }
+
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isWide = maxWidth >= 720.dp
 
@@ -344,6 +373,7 @@ fun InstallaScreen(
                                 onOpenAppSheet = { showAppPickerSheet = true },
                                 onImportNewIpa = onImportNewIpa,
                                 onOpenDeviceSheet = { showDevicePickerSheet = true },
+                                onOpenSigningSheet = { showSigningSheet = true },
                                 onSignOnlyChange = onSignOnlyChange,
                                 onKeepDataChange = onKeepDataChange,
                                 onStartInstall = onStartInstall
@@ -371,6 +401,7 @@ fun InstallaScreen(
                         onOpenAppSheet = { showAppPickerSheet = true },
                         onImportNewIpa = onImportNewIpa,
                         onOpenDeviceSheet = { showDevicePickerSheet = true },
+                        onOpenSigningSheet = { showSigningSheet = true },
                         onSignOnlyChange = onSignOnlyChange,
                         onKeepDataChange = onKeepDataChange,
                         onStartInstall = onStartInstall
@@ -431,6 +462,7 @@ private fun SelectorsAndOptionsBlock(
     onOpenAppSheet: () -> Unit,
     onImportNewIpa: () -> Unit,
     onOpenDeviceSheet: () -> Unit,
+    onOpenSigningSheet: () -> Unit,
     onSignOnlyChange: (Boolean) -> Unit,
     onKeepDataChange: (Boolean) -> Unit,
     onStartInstall: () -> Unit
@@ -568,6 +600,13 @@ private fun SelectorsAndOptionsBlock(
                 }
             }
         }
+
+        // Item 8: signing-method selector card (account + certificate),
+        // same visual language as the app/device selector cards above.
+        SigningMethodCard(
+            uiState = uiState,
+            onOpenSigningSheet = onOpenSigningSheet
+        )
 
         // Options Card
         Card(
@@ -1007,5 +1046,333 @@ private fun InstallaErrorPreview() {
             message = "Connessione con il dispositivo interrotta durante il trasferimento.",
             onRetry = {}
         )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Item 8: signing method (Apple account + signing certificate).
+// Card in the selectors block + ModalBottomSheet to pick account/certificate,
+// including remote enterprise certificates from the M14 source registry.
+// ---------------------------------------------------------------------------
+
+/** Formats a millis timestamp as dd/MM/yyyy for certificate expiry. */
+private fun formatExpiry(notAfterMs: Long): String =
+    java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.getDefault())
+        .format(java.util.Date(notAfterMs))
+
+@Composable
+private fun SigningMethodCard(
+    uiState: InstallUiState,
+    onOpenSigningSheet: () -> Unit
+) {
+    val activeAccount = uiState.accounts.find { it.isActive }
+    // Selected identity label: null selection means automatic Apple signing.
+    val selectedCert = uiState.signingCertificates.find { it.id == uiState.selectedCertId }
+    val identityLabel = if (selectedCert != null) {
+        stringResource(R.string.certificates_signing_selected, selectedCert.label)
+    } else {
+        stringResource(R.string.certificates_signing_auto)
+    }
+
+    Card(
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.medium)
+            .clickable(enabled = !uiState.isInstalling, onClick = onOpenSigningSheet)
+            .testTag("install_signing_selector_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.install_signing_title),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                    modifier = Modifier.size(42.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.VerifiedUser,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = activeAccount?.email
+                            ?: stringResource(R.string.install_signing_no_account),
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        text = identityLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Filled.ExpandMore,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SigningMethodSheet(
+    uiState: InstallUiState,
+    onDismiss: () -> Unit,
+    onSelectAccount: (String) -> Unit,
+    onSelectCertificate: (String?) -> Unit,
+    onRefreshSource: (String) -> Unit,
+    onImportRemoteCert: (RemoteCertificate) -> Unit
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.install_signing_title),
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.padding(bottom = 4.dp)
+            )
+
+            // -- Apple accounts ------------------------------------------------
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.VerifiedUser,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = stringResource(R.string.account_accounts_section),
+                    style = MaterialTheme.typography.titleMedium
+                )
+            }
+            if (uiState.accounts.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.install_signing_no_account),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            uiState.accounts.forEach { account ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (account.isActive) {
+                        Icon(
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.RadioButtonUnchecked,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Text(
+                        text = account.email,
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (!account.isActive) {
+                        TextButton(
+                            onClick = { onSelectAccount(account.email) },
+                            modifier = Modifier.testTag("install_signing_pick_account_${account.email}")
+                        ) {
+                            Text(stringResource(R.string.account_switch_action))
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            // -- Local certificates ---------------------------------------------
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Token,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = stringResource(R.string.certificates_section),
+                    style = MaterialTheme.typography.titleMedium
+                )
+            }
+            // Explicit "automatic" option clears the certificate selection.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = if (uiState.selectedCertId == null) {
+                        Icons.Filled.CheckCircle
+                    } else {
+                        Icons.Filled.RadioButtonUnchecked
+                    },
+                    contentDescription = null,
+                    tint = if (uiState.selectedCertId == null) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        LocalContentColor.current
+                    },
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = stringResource(R.string.certificates_signing_auto),
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.weight(1f)
+                )
+                if (uiState.selectedCertId != null) {
+                    TextButton(
+                        onClick = { onSelectCertificate(null) },
+                        modifier = Modifier.testTag("install_signing_pick_auto")
+                    ) {
+                        Text(stringResource(R.string.certificates_use_for_signing))
+                    }
+                }
+            }
+            if (uiState.signingCertificates.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.certificates_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            uiState.signingCertificates.forEach { cert ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = if (cert.id == uiState.selectedCertId) {
+                            Icons.Filled.CheckCircle
+                        } else {
+                            Icons.Filled.RadioButtonUnchecked
+                        },
+                        contentDescription = null,
+                        tint = if (cert.id == uiState.selectedCertId) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            LocalContentColor.current
+                        },
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(cert.label, style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            text = stringResource(R.string.certificates_expires, formatExpiry(cert.notAfterMs)),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (cert.id != uiState.selectedCertId) {
+                        TextButton(
+                            onClick = { onSelectCertificate(cert.id) },
+                            modifier = Modifier.testTag("install_signing_pick_cert_${cert.id}")
+                        ) {
+                            Text(stringResource(R.string.certificates_use_for_signing))
+                        }
+                    }
+                }
+            }
+
+            // -- Remote enterprise certificates (M14 registry) ------------------
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Text(
+                text = stringResource(R.string.certificates_remote_section),
+                style = MaterialTheme.typography.titleMedium
+            )
+            if (uiState.certSources.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.install_signing_sources_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            uiState.certSources.forEach { source ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = source.name,
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (uiState.refreshingCertSourceId == source.id) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    } else {
+                        IconButton(
+                            onClick = { onRefreshSource(source.id) },
+                            modifier = Modifier.testTag("install_signing_refresh_${source.id}")
+                        ) {
+                            Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.certificates_remote_refresh))
+                        }
+                    }
+                }
+                val remoteCerts = uiState.remoteCertsBySource[source.id].orEmpty()
+                remoteCerts.forEach { cert ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(cert.label, style = MaterialTheme.typography.bodyMedium)
+                            if (cert.notAfterMs > 0) {
+                                Text(
+                                    text = stringResource(R.string.certificates_expires, formatExpiry(cert.notAfterMs)),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        TextButton(
+                            onClick = { onImportRemoteCert(cert) },
+                            modifier = Modifier.testTag("install_signing_import_${cert.id}")
+                        ) {
+                            Text(stringResource(R.string.certificates_import))
+                        }
+                    }
+                }
+            }
+        }
     }
 }

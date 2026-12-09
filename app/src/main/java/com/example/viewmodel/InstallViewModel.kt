@@ -9,8 +9,12 @@ import com.example.core.InstallStage
 import com.example.core.InstallStep
 import com.example.core.IpaApp
 import com.example.R
+import com.example.core.AppleAccountSummary
+import com.example.core.ImportedCertificate
+import com.example.core.RemoteCertificate
 import com.example.core.SideloadCore
 import com.example.core.StepState
+import com.example.core.StoreSource
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,7 +40,19 @@ data class InstallUiState(
     val logs: List<String> = emptyList(),
     val isInstalling: Boolean = false,
     val isConsoleExpanded: Boolean = false,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    /** Item 8: Apple accounts usable for signing. */
+    val accounts: List<AppleAccountSummary> = emptyList(),
+    /** Item 8: locally imported signing certificates. */
+    val signingCertificates: List<ImportedCertificate> = emptyList(),
+    /** Item 8: selected signing certificate id (null = Apple automatic). */
+    val selectedCertId: String? = null,
+    /** Item 8: enterprise certificate sources (M14 registry). */
+    val certSources: List<StoreSource> = emptyList(),
+    /** Item 8: remote certificates per source id (last refresh in sheet). */
+    val remoteCertsBySource: Map<String, List<RemoteCertificate>> = emptyMap(),
+    /** Item 8: source id being refreshed in the sheet (null when idle). */
+    val refreshingCertSourceId: String? = null
 )
 
 fun defaultInstallSteps(): List<InstallStep> = listOf(
@@ -63,6 +79,10 @@ class InstallViewModel(
     private val _isInstalling = MutableStateFlow(false)
     private val _isConsoleExpanded = MutableStateFlow(false)
     private val _errorMessage = MutableStateFlow<String?>(null)
+
+    // Item 8: signing-sheet local state (remote cert lists + refresh flag).
+    private val _remoteSigningCerts = MutableStateFlow<Map<String, List<RemoteCertificate>>>(emptyMap())
+    private val _refreshingSigningSourceId = MutableStateFlow<String?>(null)
 
     private val _events = MutableSharedFlow<String>()
     val events: SharedFlow<String> = _events.asSharedFlow()
@@ -137,6 +157,30 @@ class InstallViewModel(
             isConsoleExpanded = sel.consoleExpanded,
             errorMessage = pipe.error
         )
+    }
+    // Item 8: attach the signing metadata (accounts, certs, selection).
+    .combine(
+        combine(core.accounts, core.importedCertificates, core.selectedSigningCertificate) { accounts, certs, selectedId ->
+            Triple(accounts, certs, selectedId)
+        }
+    ) { state, meta ->
+        state.copy(
+            accounts = meta.first,
+            signingCertificates = meta.second,
+            selectedCertId = meta.third
+        )
+    }
+    // Item 8: attach the M14 enterprise source registry + remote lists.
+    .combine(
+        combine(core.certificateSources, _remoteSigningCerts, _refreshingSigningSourceId) { sources, remote, refreshing ->
+            Triple(sources, remote, refreshing)
+        }
+    ) { state, meta ->
+        state.copy(
+            certSources = meta.first,
+            remoteCertsBySource = meta.second,
+            refreshingCertSourceId = meta.third
+        )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -149,6 +193,54 @@ class InstallViewModel(
 
     fun selectDevice(deviceId: String) {
         _selectedDeviceId.value = deviceId
+    }
+
+    // ---- Item 8: signing method (account + certificate) ----
+
+    fun selectSigningAccount(email: String) {
+        viewModelScope.launch {
+            core.selectAccount(email).onFailure { err ->
+                _events.emit(err.message ?: appContext.getString(R.string.vm_err_cert_source))
+            }
+        }
+    }
+
+    /** null = automatic Apple signing; otherwise the picked certificate. */
+    fun selectSigningCertificate(certId: String?) {
+        viewModelScope.launch {
+            core.selectSigningCertificate(certId).onFailure { err ->
+                _events.emit(err.message ?: appContext.getString(R.string.vm_err_cert_source))
+            }
+        }
+    }
+
+    /** Lists the remote certificates of one enterprise source (sheet). */
+    fun refreshRemoteSigningCerts(sourceId: String) {
+        viewModelScope.launch {
+            _refreshingSigningSourceId.value = sourceId
+            core.refreshCertificateSource(sourceId)
+                .onSuccess { certs ->
+                    _remoteSigningCerts.value = _remoteSigningCerts.value + (sourceId to certs)
+                }
+                .onFailure { err ->
+                    _events.emit(err.message ?: appContext.getString(R.string.vm_err_cert_source))
+                }
+            _refreshingSigningSourceId.value = null
+        }
+    }
+
+    /** Imports a remote enterprise certificate and selects it for signing. */
+    fun importRemoteSigningCert(certificate: RemoteCertificate) {
+        viewModelScope.launch {
+            core.importRemoteCertificate(certificate)
+                .onSuccess { imported ->
+                    _events.emit(appContext.getString(R.string.certificates_import_done, imported.label))
+                    core.selectSigningCertificate(imported.id)
+                }
+                .onFailure { err ->
+                    _events.emit(err.message ?: appContext.getString(R.string.vm_err_cert_source))
+                }
+        }
     }
 
     fun setSignOnly(enabled: Boolean) {
