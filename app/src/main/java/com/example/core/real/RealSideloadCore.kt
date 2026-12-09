@@ -48,6 +48,7 @@ import com.example.core.real.uniffi.InstalledApp as RustInstalledApp
 import com.example.core.real.uniffi.InternalException
 import com.example.core.real.uniffi.IpaEditSpec
 import com.example.core.real.uniffi.SidekickException
+import com.example.core.real.uniffi.SigningIdentity
 import com.example.core.real.uniffi.TwoFactorBridge
 import com.example.core.real.uniffi.appleLogin
 import com.example.core.real.uniffi.appleLogout
@@ -228,6 +229,15 @@ class RealSideloadCore(
     override val importedCertificates: StateFlow<List<ImportedCertificate>> =
         _importedCertificates.asStateFlow()
 
+    // M12d: the certificate picked for signing (null = automatic Apple flow).
+    private val _selectedSigningCert = MutableStateFlow<String?>(null)
+    override val selectedSigningCertificate: StateFlow<String?> =
+        _selectedSigningCert.asStateFlow()
+
+    // M12c/M12d: the certificate index must be declared BEFORE `init` runs
+    // (init calls loadImportedCertificates; Kotlin initializes in order).
+    private val certRecords = mutableListOf<CertRecord>()
+
     private val _renewalHistory = MutableStateFlow<List<RenewalHistoryItem>>(emptyList())
     override val renewalHistory: StateFlow<List<RenewalHistoryItem>> = _renewalHistory.asStateFlow()
 
@@ -289,6 +299,13 @@ class RealSideloadCore(
         loadInstalledCache()
         loadAccountRegistry()
         loadImportedCertificates()
+        // M12d: drop a signing selection whose certificate no longer exists.
+        if (_selectedSigningCert.value != null &&
+            certRecords.none { it.id == _selectedSigningCert.value }
+        ) {
+            _selectedSigningCert.value = null
+            persistAccountRegistry()
+        }
 
         // Bootstrap (background, never crashes the app): the smoke test
         // proves the native library loads and the FFI pipeline works, then
@@ -980,8 +997,6 @@ class RealSideloadCore(
         val isPkcs12: Boolean
     )
 
-    private val certRecords = mutableListOf<CertRecord>()
-
     /** Vault key holding the encrypted payload of a certificate record. */
     private fun certVaultKey(rec: CertRecord): String =
         "imported/${rec.id}/" + if (rec.isPkcs12) "pkcs12" else "chain"
@@ -1030,6 +1045,18 @@ class RealSideloadCore(
                 if (!stored) {
                     return@withContext failure(str(R.string.core_err_internal))
                 }
+                if (parsed.isPkcs12) {
+                    // The signing flow needs the container password later;
+                    // it stays Keystore-encrypted in the vault, next to the
+                    // payload (documented trade-off in docs/FEEDBACK.md).
+                    val pwStored = vaultStore.vaultWrite(
+                        "imported/${parsed.id}/password",
+                        Base64.encodeToString(password.toByteArray(), Base64.NO_WRAP)
+                    )
+                    if (!pwStored) {
+                        return@withContext failure(str(R.string.core_err_internal))
+                    }
+                }
                 val rec = CertRecord(
                     id = parsed.id,
                     label = parsed.label,
@@ -1060,10 +1087,50 @@ class RealSideloadCore(
             } ?: return@withContext failure(str(R.string.core_err_cert_not_found))
             // Empty value = delete, per the vault convention.
             runCatching { vaultStore.vaultWrite(certVaultKey(rec), "") }
+            runCatching { vaultStore.vaultWrite("imported/${rec.id}/password", "") }
+            // M12d: the selection cannot point at a removed certificate.
+            if (_selectedSigningCert.value == id) {
+                _selectedSigningCert.value = null
+                persistAccountRegistry()
+            }
             publishImportedCertificates()
             Log.i(TAG, "certificato rimosso: id=$id")
             Result.success(Unit)
         }
+
+    override suspend fun selectSigningCertificate(id: String?): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            if (id != null) {
+                val rec = synchronized(certRecords) {
+                    certRecords.firstOrNull { it.id == id }
+                }
+                if (rec == null || !rec.isPkcs12 || !rec.hasPrivateKey) {
+                    return@withContext failure(str(R.string.core_err_cert_not_signable))
+                }
+            }
+            _selectedSigningCert.value = id
+            persistAccountRegistry()
+            Result.success(Unit)
+        }
+
+    /**
+     * M12d: signing material for the next install/sign — the selected
+     * .p12 from the library (payload + password, both Keystore-encrypted
+     * in the vault), or null for the automatic Apple-issued flow.
+     */
+    private fun signingIdentityOrNull(): SigningIdentity? {
+        val id = _selectedSigningCert.value ?: return null
+        val rec = synchronized(certRecords) {
+            certRecords.firstOrNull { it.id == id }
+        } ?: return null
+        if (!rec.isPkcs12 || !rec.hasPrivateKey) return null
+        val payload = vaultStore.vaultRead(certVaultKey(rec)) ?: return null
+        val password = vaultStore.vaultRead("imported/${rec.id}/password") ?: return null
+        return SigningIdentity(
+            p12 = Base64.decode(payload, Base64.NO_WRAP),
+            password = Base64.decode(password, Base64.NO_WRAP).toString(Charsets.UTF_8)
+        )
+    }
 
     private fun CertRecord.toImportedCertificate() = ImportedCertificate(
         id = id,
@@ -1143,6 +1210,9 @@ class RealSideloadCore(
             if (!accountsRegistryFile.isFile) return
             val root = JSONObject(accountsRegistryFile.readText())
             activeEmail = root.optString("activeEmail").takeIf { it.isNotEmpty() }
+            // M12d: signing-identity selection (cert id or absent).
+            _selectedSigningCert.value =
+                root.optString("signingCertId").takeIf { it.isNotEmpty() }
             val arr = root.optJSONArray("accounts") ?: return
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
@@ -1168,6 +1238,7 @@ class RealSideloadCore(
             val document = JSONObject()
                 .put("version", ACCOUNTS_REGISTRY_VERSION)
                 .put("activeEmail", activeEmail ?: JSONObject.NULL)
+                .put("signingCertId", _selectedSigningCert.value ?: JSONObject.NULL)
                 .put("accounts", arr)
             val tmp = File(appContext.filesDir, "accounts.json.tmp")
             tmp.writeText(document.toString())
@@ -2115,7 +2186,8 @@ class RealSideloadCore(
                     ipaPath.path,
                     app.extraEntitlements,
                     bridge,
-                    vaultStore
+                    vaultStore,
+                    signingIdentityOrNull()
                 )
                 markInstalled(app.id, deviceId)
                 // M7: close the last reported stage before the final
@@ -2484,7 +2556,8 @@ class RealSideloadCore(
                     ipaPath.path,
                     app.extraEntitlements,
                     bridge,
-                    vaultStore
+                    vaultStore,
+                    signingIdentityOrNull()
                 )
             } catch (e: SidekickException) {
                 Log.w(TAG, "firma fallita: ${e.message}")

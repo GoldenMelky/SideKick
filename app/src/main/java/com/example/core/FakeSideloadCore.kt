@@ -694,6 +694,12 @@ class FakeSideloadCore : SideloadCore, SimulationControls {
     override suspend fun deleteImportedCertificate(id: String): Result<Unit> =
         Result.failure(IllegalStateException("Non implementato nel Fake"))
 
+    // M12d: automatic signing identity in the Fake. Removed in M16.
+    override val selectedSigningCertificate: StateFlow<String?> = MutableStateFlow(null)
+
+    override suspend fun selectSigningCertificate(id: String?): Result<Unit> =
+        Result.success(Unit)
+
     override suspend fun setDeviceAutoRefresh(deviceId: String, enabled: Boolean): Result<Unit> {
         _devices.update { list ->
             list.map { if (it.id == deviceId) it.copy(autoRefreshEnabled = enabled) else it }

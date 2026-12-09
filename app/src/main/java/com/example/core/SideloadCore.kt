@@ -102,6 +102,20 @@ interface SideloadCore {
     /** Rimuove un certificato importato (voce dell'indice + materiale cifrato). */
     suspend fun deleteImportedCertificate(id: String): Result<Unit>
 
+    // ---- M12d: signing-identity picker ----
+    /**
+     * Id del certificato selezionato per la firma (M12d); null significa
+     * flusso automatico (certificato emesso da Apple). Selezionabili solo
+     * i .p12 con chiave privata.
+     */
+    val selectedSigningCertificate: StateFlow<String?>
+
+    /**
+     * Seleziona (o deseleziona, con null) il certificato di firma usato
+     * alla prossima installazione/firma. Validato: solo .p12 con chiave.
+     */
+    suspend fun selectSigningCertificate(id: String?): Result<Unit>
+
     // ---- v2: libreria IPA ----
     suspend fun signOnlyApp(appId: String): Result<IpaApp>
     suspend fun deleteApp(appId: String): Result<Unit>

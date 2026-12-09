@@ -274,6 +274,13 @@
     <string name="cert_password_title">Password del file .p12/.pfx</string>
     <string name="cert_password_confirm">Importa</string>
     <string name="vm_err_import_cert">Importazione certificato fallita</string>
+    <string name="core_err_cert_not_signable">Solo i file .p12 con chiave privata possono essere usati per firmare.</string>
+    <string name="certificates_use_for_signing">Usa per la firma</string>
+    <string name="certificates_signing_pill">Firma</string>
+    <string name="certificates_signing_selected">Identità di firma: %1$s</string>
+    <string name="certificates_signing_auto">Identità di firma: automatica (Apple)</string>
+    <string name="certificates_signing_selected_done">Identità di firma: %1$s</string>
+    <string name="certificates_signing_auto_done">Firma automatica (account Apple)</string>
     <string name="core_err_internal">Errore interno del core: consulta i log per i dettagli.</string>
     <string name="core_err_internal_retry">Errore interno del core. Riprova.</string>
     <string name="core_err_device_not_connected">Dispositivo non connesso</string>
