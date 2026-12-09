@@ -56,3 +56,14 @@ milestone: riepilogo.
 - Punto 8: esportazione certificato per JIT-less (es. LiveContainer).
 - Debug Wi-Fi: in sospeso per volontà dell'utente (evidenze in STATUS).
 - Regole UI: sempre Material 3, ispirarsi alla UI attuale; la UI può essere rifatta da un altro agente → codice UI chiaro, ben commentato e strutturato.
+
+## Batch bug-fix 2026-12-09 (8 segnalazioni utente)
+
+- **Toggle app di sistema (1)**: causa = flag passato invertito al core. Fix `b1575c6`. Da verificare su device.
+- **Store + fusione tab (2+3)**: App e Store ora sono un solo tab con TabRow (Libreria | Store); la gestione sorgenti è una subpage separata (icona ingranaggio). Il download mostra progresso determinate (anello + %) quando il server dichiara Content-Length; senza, anello indeterminato. Nessuna fonte predefinita (come da M13/M14). Test manuale su device da fare.
+- **Progress pipeline (4)**: anello determinate con % per le fasi che riportano progresso (upload); le fasi senza progresso restano indeterminato onestamente. La barra lineare è stata rimossa.
+- **Aggiungi account (5)**: la card account è ora sempre visibile con bottone «Aggiungi un altro account» (dialogo email+password, stesso flusso 2FA del login principale). Il core M12 già supportava il multi-account.
+- **Crash occasionale (6)**: il log mostra `DeadSystemException` dal binder dell'accessibility di Android (side system, non codice app) con abort ART su build debuggable (CheckJNI). Mitigazione: BOM Compose 2024.09.00 → 2025.09.01 (la 2026.12.00 richiede compileSdk 37 non disponibile nel canale stabile SDK). Se il crash riappare, va catturato su build release e segnalato come bug di piattaforma; non reproduce in modo deterministico.
+- **Lag elenco app (7)**: la lista ora è una LazyColumn con key stabili (prima composeva tutte le app, anche di sistema, in una Column). Verify su device con centinaia di app.
+- **Metodo di firma (8)**: nuova card in Installa (account attivo + identità di firma) con bottom sheet: selezione account, certificati locali importati, firma automatica, e certificati enterprise remoti (refresh per sorgente M14 + importa-e-seleziona). Le stringhe d'errore arrivano dal core.
+- **Domande per l'utente**: (a) nel fused tab la label del tab resta «App» — ok o preferisci «Libreria»? (b) il progresso download store richiede Content-Length dal server: alcune fonti non lo dichiarano (resterà anello indeterminato) — accettabile?
