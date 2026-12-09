@@ -39,6 +39,8 @@ import com.example.core.RenewalHistoryItem
 import com.example.core.SessionRestoreStatus
 import com.example.core.SideloadCore
 import com.example.core.StepState
+import com.example.core.StoreApp
+import com.example.core.StoreSource
 import com.example.core.real.uniffi.AppleAccountInfo
 import com.example.core.real.uniffi.DeviceHandle
 import com.example.core.real.uniffi.DeviceInfo
@@ -89,7 +91,10 @@ import org.json.JSONObject
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
+import java.net.HttpURLConnection
 import java.net.InetSocketAddress
+import java.net.URL
 import java.net.Socket
 import java.security.MessageDigest
 import java.util.UUID
@@ -238,6 +243,11 @@ class RealSideloadCore(
     // (init calls loadImportedCertificates; Kotlin initializes in order).
     private val certRecords = mutableListOf<CertRecord>()
 
+    // M13: app-store sources registry (metadata only: name + URL).
+    private val storeSourcesFile = File(appContext.filesDir, "store_sources.json")
+    private val _storeSources = MutableStateFlow<List<StoreSource>>(emptyList())
+    override val storeSources: StateFlow<List<StoreSource>> = _storeSources.asStateFlow()
+
     private val _renewalHistory = MutableStateFlow<List<RenewalHistoryItem>>(emptyList())
     override val renewalHistory: StateFlow<List<RenewalHistoryItem>> = _renewalHistory.asStateFlow()
 
@@ -306,6 +316,7 @@ class RealSideloadCore(
             _selectedSigningCert.value = null
             persistAccountRegistry()
         }
+        loadStoreSources()
 
         // Bootstrap (background, never crashes the app): the smoke test
         // proves the native library loads and the FFI pipeline works, then
@@ -1131,6 +1142,259 @@ class RealSideloadCore(
             password = Base64.decode(password, Base64.NO_WRAP).toString(Charsets.UTF_8)
         )
     }
+
+    // ---- M13: app store (JSON repo sources) ----
+
+    /** Loads the source registry. A corrupt file is ignored (empty list). */
+    private fun loadStoreSources() {
+        val file = storeSourcesFile
+        if (!file.isFile) return
+        try {
+            val arr = JSONObject(file.readText()).optJSONArray("sources") ?: JSONArray()
+            val loaded = ArrayList<StoreSource>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id")
+                val url = obj.optString("url")
+                if (id.isBlank() || url.isBlank()) continue
+                loaded += StoreSource(id = id, name = obj.optString("name"), url = url)
+            }
+            _storeSources.value = loaded
+        } catch (t: Throwable) {
+            Log.w(TAG, "store_sources.json corrotto; ignorato")
+        }
+    }
+
+    /** Persists the source registry atomically (tmp + rename). */
+    private fun persistStoreSources() {
+        val arr = JSONArray()
+        _storeSources.value.forEach { src ->
+            arr.put(JSONObject().put("id", src.id).put("name", src.name).put("url", src.url))
+        }
+        val doc = JSONObject().put("version", 1).put("sources", arr)
+        val tmp = File(storeSourcesFile.parentFile, "store_sources.json.tmp")
+        try {
+            tmp.writeText(doc.toString(2))
+            if (!tmp.renameTo(storeSourcesFile)) {
+                Log.w(TAG, "persist store sources: rename fallito")
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "persist store sources fallito", t)
+        }
+    }
+
+    override suspend fun addStoreSource(name: String, url: String): Result<StoreSource> =
+        withContext(Dispatchers.IO) {
+            val trimmedUrl = url.trim()
+            if (!trimmedUrl.startsWith("http://", ignoreCase = true) &&
+                !trimmedUrl.startsWith("https://", ignoreCase = true)
+            ) {
+                return@withContext failure(str(R.string.core_err_store_url_invalid))
+            }
+            if (_storeSources.value.any { it.url.equals(trimmedUrl, ignoreCase = true) }) {
+                return@withContext failure(str(R.string.core_err_store_duplicate))
+            }
+            val source = StoreSource(
+                id = "src-" + UUID.randomUUID().toString().replace("-", "").take(10),
+                name = name.trim().ifEmpty { trimmedUrl },
+                url = trimmedUrl
+            )
+            _storeSources.value = _storeSources.value + source
+            persistStoreSources()
+            Result.success(source)
+        }
+
+    override suspend fun removeStoreSource(id: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            _storeSources.value = _storeSources.value.filterNot { it.id == id }
+            persistStoreSources()
+            Result.success(Unit)
+        }
+
+    override suspend fun refreshStoreSource(id: String): Result<List<StoreApp>> =
+        withContext(Dispatchers.IO) {
+            val source = _storeSources.value.firstOrNull { it.id == id }
+                ?: return@withContext failure(str(R.string.core_err_store_not_found))
+            val body = try {
+                httpGetString(source.url)
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                Log.w(TAG, "fetch indice store fallito (${t.javaClass.simpleName})")
+                return@withContext failure(str(R.string.core_err_store_fetch))
+            }
+            val parsed = try {
+                StoreIndex.parse(body)
+            } catch (t: Throwable) {
+                Log.w(TAG, "indice store non riconosciuto")
+                return@withContext failure(str(R.string.core_err_store_index_bad))
+            }
+            Result.success(parsed.map { it.toStoreApp(source) })
+        }
+
+    override suspend fun downloadStoreApp(app: StoreApp): Result<IpaApp> =
+        withContext(Dispatchers.IO) {
+            if (!app.downloadUrl.startsWith("http://", ignoreCase = true) &&
+                !app.downloadUrl.startsWith("https://", ignoreCase = true)
+            ) {
+                return@withContext failure(str(R.string.core_err_store_url_invalid))
+            }
+            val id = "app-" + UUID.randomUUID().toString().replace("-", "").take(8)
+            val dir = appDir(id)
+            val staged = File(appContext.cacheDir, "store-download.tmp")
+            try {
+                val computedSha = try {
+                    httpDownloadTo(app.downloadUrl, staged)
+                } catch (t: Throwable) {
+                    if (t is CancellationException) throw t
+                    Log.w(TAG, "download store fallito (${t.javaClass.simpleName})")
+                    staged.delete()
+                    return@withContext failure(str(R.string.core_err_store_download))
+                }
+                if (app.sha256.isNotBlank() &&
+                    !computedSha.equals(app.sha256.trim(), ignoreCase = true)
+                ) {
+                    staged.delete()
+                    return@withContext failure(str(R.string.core_err_store_checksum_mismatch))
+                }
+                if (!dir.exists() && !dir.mkdirs()) {
+                    staged.delete()
+                    return@withContext failure(str(R.string.core_err_create_ipa_dir))
+                }
+                val original = File(dir, "original.ipa")
+                replaceFile(staged, original)
+                val info = ipaParse(original.path)
+                val iconFile = File(dir, "icon.png")
+                if (info.iconPng.isNotEmpty()) {
+                    iconFile.writeBytes(info.iconPng)
+                }
+                val entry = IpaApp(
+                    id = id,
+                    displayName = info.displayName,
+                    bundleId = info.bundleId,
+                    originalBundleId = info.bundleId,
+                    version = info.version,
+                    buildNumber = info.buildNumber,
+                    sizeMb = bytesToMb(info.sizeBytes.toLong()),
+                    status = AppStatus.UNSIGNED,
+                    isActive = false,
+                    daysRemaining = null,
+                    hoursRemaining = null,
+                    minIosVersion = info.minIosVersion,
+                    iconUri = iconFile.takeIf { it.isFile }?.let { Uri.fromFile(it) },
+                    iconAccentIndex = _apps.value.size % ACCENT_COUNT
+                )
+                // M13 provenance: which source the IPA came from (metadata only).
+                val origin = JSONObject()
+                    .put("sourceId", app.sourceId)
+                    .put("sourceName", app.sourceName)
+                    .put("storeAppId", app.id)
+                    .put("storeAppName", app.name)
+                    .put("downloadUrl", app.downloadUrl)
+                    .put("sha256", computedSha)
+                    .put("downloadedAt", nowText())
+                File(dir, "store-origin.json").writeText(origin.toString(2))
+                saveLibrary(listOf(entry) + _apps.value)
+                Log.i(TAG, "app da store importata: ${entry.bundleId}")
+                Result.success(entry)
+            } catch (e: SidekickException) {
+                dir.deleteRecursively()
+                staged.delete()
+                Log.w(TAG, "import da store fallito: ${e.userMessage()}")
+                failure(
+                    if (e is SidekickException.IpaException) {
+                        str(R.string.core_err_import_not_ipa)
+                    } else {
+                        e.userMessage()
+                    }
+                )
+            } catch (e: InternalException) {
+                dir.deleteRecursively()
+                staged.delete()
+                Log.e(TAG, "panic del core durante il download da store", e)
+                failure(str(R.string.core_err_internal_retry))
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                dir.deleteRecursively()
+                staged.delete()
+                Log.e(TAG, "download/import da store fallito", t)
+                failure(str(R.string.core_err_store_download))
+            }
+        }
+
+    /** M13: GET with timeouts; returns the body as UTF-8. Throws IOException. */
+    private fun httpGetString(url: String): String {
+        val conn = openHttp(url)
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) throw IOException("HTTP $code")
+            return conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /**
+     * M13: streams the download into [target] while computing the sha256.
+     * Throws IOException on HTTP errors or when the size cap is exceeded.
+     * Returns the computed sha256 as lowercase hex.
+     */
+    private fun httpDownloadTo(url: String, target: File): String {
+        val conn = openHttp(url)
+        val digest = MessageDigest.getInstance("SHA-256")
+        var written = 0L
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) throw IOException("HTTP $code")
+            conn.inputStream.use { input ->
+                target.outputStream().use { output ->
+                    val buffer = ByteArray(COPY_BUFFER_BYTES)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        written += read
+                        if (written > MAX_STORE_DOWNLOAD_BYTES) {
+                            throw IOException("download oltre il limite")
+                        }
+                        digest.update(buffer, 0, read)
+                        output.write(buffer, 0, read)
+                    }
+                }
+            }
+        } finally {
+            conn.disconnect()
+            if (written == 0L) target.delete()
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun openHttp(url: String): HttpURLConnection {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.connectTimeout = STORE_CONNECT_TIMEOUT_MS
+        conn.readTimeout = STORE_READ_TIMEOUT_MS
+        conn.requestMethod = "GET"
+        conn.instanceFollowRedirects = true
+        conn.setRequestProperty("User-Agent", "SideKick/1.0")
+        return conn
+    }
+
+    /** Stable id across refreshes: derived from the download URL. */
+    private fun StoreIndex.ParsedApp.toStoreApp(source: StoreSource) = StoreApp(
+        id = "sa-" + sha256Hex(downloadUrl).take(12),
+        sourceId = source.id,
+        sourceName = source.name,
+        name = name,
+        version = version,
+        bundleId = bundleId,
+        iconUrl = iconUrl,
+        downloadUrl = downloadUrl,
+        sha256 = sha256,
+        sizeBytes = sizeBytes
+    )
+
+    private fun sha256Hex(text: String): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(text.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
 
     private fun CertRecord.toImportedCertificate() = ImportedCertificate(
         id = id,
@@ -2785,6 +3049,11 @@ class RealSideloadCore(
     override suspend fun clearCache(): Result<Int> = notImplemented()
 
     private companion object {
+        // M13: app-store HTTP limits.
+        const val STORE_CONNECT_TIMEOUT_MS = 15_000
+        const val STORE_READ_TIMEOUT_MS = 60_000
+        const val MAX_STORE_DOWNLOAD_BYTES = 512L * 1024 * 1024
+
         const val TAG = "SideKickCore"
         const val KEY_ANISETTE_URL = "anisette_url"
         const val KEY_LOG_LEVEL = "log_level"

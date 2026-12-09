@@ -116,6 +116,25 @@ interface SideloadCore {
      */
     suspend fun selectSigningCertificate(id: String?): Result<Unit>
 
+    // ---- M13: app store (sorgenti repo JSON) ----
+    /** Sorgenti di indice JSON registrate dall'utente (metadati soli). */
+    val storeSources: StateFlow<List<StoreSource>>
+
+    /** Aggiunge una sorgente; `name` vuoto = usa l'URL. URL duplicato rifiutato. */
+    suspend fun addStoreSource(name: String, url: String): Result<StoreSource>
+
+    /** Rimuove una sorgente (la libreria IPA non viene toccata). */
+    suspend fun removeStoreSource(id: String): Result<Unit>
+
+    /** Scarica e analizza l'indice; le voci senza URL di download sono saltate. */
+    suspend fun refreshStoreSource(id: String): Result<List<StoreApp>>
+
+    /**
+     * Scarica l'app, verifica lo sha256 (se l'indice lo dichiara) e la
+     * importa nella libreria IPA con la provenienza in `store-origin.json`.
+     */
+    suspend fun downloadStoreApp(app: StoreApp): Result<IpaApp>
+
     // ---- v2: libreria IPA ----
     suspend fun signOnlyApp(appId: String): Result<IpaApp>
     suspend fun deleteApp(appId: String): Result<Unit>
@@ -325,4 +344,32 @@ data class RenewalHistoryItem(
     val timestamp: String,
     val success: Boolean,
     val detail: String
+)
+
+/**
+ * M13: una sorgente di indice JSON registrata dall'utente. Contiene solo
+ * metadati (nome + URL): mai segreti o credenziali.
+ */
+data class StoreSource(
+    val id: String,
+    val name: String,
+    val url: String
+)
+
+/**
+ * M13: un'app dichiarata nell'indice di una sorgente. `sha256` può essere
+ * vuoto (nessuna verifica dichiarata dall'indice), `sizeBytes` 0 se
+ * sconosciuta. `id` è deterministico (stabile tra i refresh della sorgente).
+ */
+data class StoreApp(
+    val id: String,
+    val sourceId: String,
+    val sourceName: String,
+    val name: String,
+    val version: String,
+    val bundleId: String,
+    val iconUrl: String,
+    val downloadUrl: String,
+    val sha256: String,
+    val sizeBytes: Long
 )

@@ -700,6 +700,21 @@ class FakeSideloadCore : SideloadCore, SimulationControls {
     override suspend fun selectSigningCertificate(id: String?): Result<Unit> =
         Result.success(Unit)
 
+    // M13: app store nel Fake (nessuna rete). Rimosso in M16.
+    override val storeSources: StateFlow<List<StoreSource>> = MutableStateFlow(emptyList())
+
+    override suspend fun addStoreSource(name: String, url: String): Result<StoreSource> =
+        Result.failure(IllegalStateException("Non implementato nel Fake"))
+
+    override suspend fun removeStoreSource(id: String): Result<Unit> =
+        Result.failure(IllegalStateException("Non implementato nel Fake"))
+
+    override suspend fun refreshStoreSource(id: String): Result<List<StoreApp>> =
+        Result.success(emptyList())
+
+    override suspend fun downloadStoreApp(app: StoreApp): Result<IpaApp> =
+        Result.failure(IllegalStateException("Non implementato nel Fake"))
+
     override suspend fun setDeviceAutoRefresh(deviceId: String, enabled: Boolean): Result<Unit> {
         _devices.update { list ->
             list.map { if (it.id == deviceId) it.copy(autoRefreshEnabled = enabled) else it }
