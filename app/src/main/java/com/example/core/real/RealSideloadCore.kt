@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
+import com.example.background.RefreshSettingsStore
 import com.example.core.AccountType
 import com.example.core.AppleAccount
 import com.example.core.AppStatus
@@ -113,7 +114,10 @@ import kotlin.math.roundToInt
  * Threading: every FFI call blocks, so all device work runs on
  * Dispatchers.IO; the broadcast receiver only schedules work.
  */
-class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
+class RealSideloadCore(
+    context: Context,
+    private val refreshSettingsStore: RefreshSettingsStore? = null,
+) : SideloadCore, SessionRestoreStatus {
 
     private val appContext = context.applicationContext
     private val usbManager = appContext.getSystemService(Context.USB_SERVICE) as UsbManager
@@ -1552,9 +1556,10 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
      * so installed apps carry the full 7-day window and all qualify — an
      * honest "refresh everything active" behaviour.
      *
-     * Candidate devices: tracked entries with a live session (USB or Wi-Fi),
-     * paired and auto-refresh enabled. Offline Wi-Fi placeholders (no
-     * handle) are skipped; the caller sees nothing for them.
+     * Candidate devices: tracked entries with a live session, paired and
+     * auto-refresh enabled; when the background settings say wifiOnly, only
+     * Wi-Fi devices are refreshed. Offline Wi-Fi placeholders (no handle)
+     * are skipped; the caller sees nothing for them.
      */
     override fun refreshAll(): Flow<RefreshEvent> = flow {
         val account = _account.value
@@ -1571,8 +1576,10 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
             )
             return@flow
         }
+        val wifiOnly = refreshSettingsStore?.settings?.value?.wifiOnly ?: false
         val targets = entries.values.filter { e ->
-            e.handle != null && e.snapshot.isPaired && e.snapshot.autoRefreshEnabled
+            e.handle != null && e.snapshot.isPaired && e.snapshot.autoRefreshEnabled &&
+                (!wifiOnly || e.snapshot.connectionType == ConnectionType.WIFI)
         }
         val apps = _apps.value.filter {
             it.isActive &&

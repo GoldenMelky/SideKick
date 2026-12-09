@@ -2,6 +2,7 @@ package com.example.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.background.RefreshSettingsStore
 import com.example.core.Device
 import com.example.core.RefreshStatus
 import com.example.core.RenewalHistoryItem
@@ -36,17 +37,19 @@ data class WirelessUiState(
     val errorMessage: String? = null
 )
 
+/**
+ * Wireless screen state. Settings (M5.5) live in the injected
+ * [RefreshSettingsStore] — persisted and shared with the background
+ * worker — instead of in-memory flows, so the UI and the scheduled job
+ * never diverge. Everything else is unchanged.
+ */
 class WirelessViewModel(
-    private val core: SideloadCore
+    private val core: SideloadCore,
+    private val refreshSettings: RefreshSettingsStore
 ) : ViewModel() {
 
     private val _isScanning = MutableStateFlow(false)
     private val _isRefreshing = MutableStateFlow(false)
-    private val _autoRenewalGlobal = MutableStateFlow(true)
-    private val _frequency = MutableStateFlow(RenewalFrequency.EVERY_12H)
-    private val _renewBeforeDays = MutableStateFlow(2)
-    private val _wifiOnly = MutableStateFlow(true)
-    private val _notifyOnResult = MutableStateFlow(true)
     private val _error = MutableStateFlow<String?>(null)
 
     private val _events = MutableSharedFlow<String>()
@@ -65,13 +68,18 @@ class WirelessViewModel(
     private val settingsFlow = combine(
         _isScanning,
         _isRefreshing,
-        _autoRenewalGlobal,
-        _frequency,
-        _renewBeforeDays
-    ) { scanning, refreshing, autoGlobal, freq, days ->
-        SettingsBundle(scanning, refreshing, autoGlobal, freq, days, true, true)
-    }.combine(_wifiOnly) { b, wifi -> b.copy(wifiOnly = wifi) }
-        .combine(_notifyOnResult) { b, notify -> b.copy(notify = notify) }
+        refreshSettings.settings
+    ) { scanning, refreshing, settings ->
+        SettingsBundle(
+            scanning = scanning,
+            refreshing = refreshing,
+            autoGlobal = settings.autoRenewalEnabled,
+            freq = hoursToFrequency(settings.frequencyHours),
+            days = settings.renewBeforeDays,
+            wifiOnly = settings.wifiOnly,
+            notify = settings.notifyOnResult
+        )
+    }
 
     val uiState: StateFlow<WirelessUiState> = combine(
         core.devices,
@@ -125,23 +133,33 @@ class WirelessViewModel(
     }
 
     fun setAutoRenewalGlobal(enabled: Boolean) {
-        _autoRenewalGlobal.value = enabled
+        viewModelScope.launch {
+            refreshSettings.update { it.copy(autoRenewalEnabled = enabled) }
+        }
     }
 
     fun setFrequency(freq: RenewalFrequency) {
-        _frequency.value = freq
+        viewModelScope.launch {
+            refreshSettings.update { it.copy(frequencyHours = freq.hours) }
+        }
     }
 
     fun setRenewBeforeDays(days: Int) {
-        _renewBeforeDays.value = days.coerceIn(1, 6)
+        viewModelScope.launch {
+            refreshSettings.update { it.copy(renewBeforeDays = days.coerceIn(1, 6)) }
+        }
     }
 
     fun setWifiOnly(enabled: Boolean) {
-        _wifiOnly.value = enabled
+        viewModelScope.launch {
+            refreshSettings.update { it.copy(wifiOnly = enabled) }
+        }
     }
 
     fun setNotifyOnResult(enabled: Boolean) {
-        _notifyOnResult.value = enabled
+        viewModelScope.launch {
+            refreshSettings.update { it.copy(notifyOnResult = enabled) }
+        }
     }
 
     fun refreshNow() {
@@ -161,4 +179,17 @@ class WirelessViewModel(
             }
         }
     }
+
+    private fun hoursToFrequency(hours: Long): RenewalFrequency = when (hours) {
+        6L -> RenewalFrequency.EVERY_6H
+        24L -> RenewalFrequency.EVERY_24H
+        else -> RenewalFrequency.EVERY_12H
+    }
+
+    private val RenewalFrequency.hours: Long
+        get() = when (this) {
+            RenewalFrequency.EVERY_6H -> 6L
+            RenewalFrequency.EVERY_12H -> 12L
+            RenewalFrequency.EVERY_24H -> 24L
+        }
 }

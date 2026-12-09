@@ -39,6 +39,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.background.RefreshSettingsStore
 import com.example.core.SideloadCore
 import com.example.navigation.SideKickRoutes
 import com.example.navigation.SideKickTab
@@ -58,6 +59,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun SideKickApp(
     core: SideloadCore,
+    refreshSettingsStore: RefreshSettingsStore,
     modifier: Modifier = Modifier
 ) {
     val factory = remember(core) {
@@ -72,7 +74,7 @@ fun SideKickApp(
                     modelClass.isAssignableFrom(InstallViewModel::class.java) ->
                         InstallViewModel(core) as T
                     modelClass.isAssignableFrom(WirelessViewModel::class.java) ->
-                        WirelessViewModel(core) as T
+                        WirelessViewModel(core, refreshSettingsStore) as T
                     modelClass.isAssignableFrom(AccountViewModel::class.java) ->
                         AccountViewModel(core) as T
                     else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
