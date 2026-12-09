@@ -20,11 +20,11 @@ Full history (M0–M3 research, debugging logs, evidence): `docs/PROGRESS.md` �
 | M3 IPA library | DONE, VERIFIED on device | import/edit/reset/delete, 3-active-apps limit; synthetic IPAs only |
 | M4 sign + install | DONE, VERIFIED on device | manual iPad test passed 2026-12-08 ("funziona perfettamente") |
 | M5 Wi-Fi + auto refresh | DONE (phone-side VERIFIED) | delivered 2026-12-09; iPad-side Wi-Fi/manual checklist pending user |
-| M6 hardening | TODO | Keystore encryption of pairing records/anisette/library, README |
+| M6 hardening | DONE | delivered 2026-12-09; Wi-Fi lockdown issue documented as top open issue |
 
 ## Open issues / limitations (carry-over)
 
-- **WI-FI CONNECTION PROBLEM (user-reported 2026-12-09, symptoms/details TBD — deferred by the user)**: investigate on a dedicated session. Likely places: Kotlin `RealSideloadCore.kt` (`scanWirelessDevices`, `discoverNsd`/`resolveNsd`, `tcpReachable`, `trackWireless`, `restoreWirelessDevices`); Rust `sidekick-core/src/device.rs` (`new_tcp`, `restore_stored`, `connect_lockdown` — pairing record matched by HostID), `lib.rs` (`open_device_tcp`); iOS side: iPad unlocked + trusted, same subnet vs phone hotspot; capture `adb logcat -s SideKickCore SideKickRefresh` while scanning.
+- **WI-FI CONNECTION PROBLEM (user-reported 2026-12-09, symptoms/details TBD — deferred by the user)**: investigate on a dedicated session. **Evidence captured 2026-12-09 (M6.5 smoke, live iPad at 192.168.188.11)**: NSD discovers the iPad (advertises port 32498, not 62078 — noted, but the 62078 pre-check passes); TCP connect to 62078 succeeds, then the FIRST `GetValue(UniqueDeviceID)` fails with a generic `LockdownException: LockdownError` (3/3 retries). Likely places: Kotlin `RealSideloadCore.kt` (`scanWirelessDevices`, `discoverNsd`/`resolveNsd`, `tcpReachable`, `trackWireless`, `restoreWirelessDevices`); Rust `sidekick-core/src/device.rs` (`new_tcp`, `restore_stored`, `connect_lockdown` — pairing record matched by HostID; SSL handshake / device cert validation), `lib.rs` (`open_device_tcp`); iOS side: iPad unlocked + trusted, same subnet vs phone hotspot. Next step: make the LockdownException carry the idevice error cause (currently opaque) and re-capture with `adb logcat -s SideKickCore SideKickRefresh` while scanning.
 - 2FA contract: only a code string (no SMS/number selection); `NeedsUnknown2FA` + `SubmitCode` bails.
 - Session restore needs network (`AppleAccount::new` does I/O).
 - `weeklyAppIdsMax` pinned to 10 (`max_quantity` semantics unverified).
@@ -75,7 +75,7 @@ Goal and acceptance: `docs/SPEC.md` § M6 — Italian error mapping, cancellatio
 - [x] **M6.2** Keystore encryption of pairing records: Rust `pairing.rs` stores records encrypted (`SKP1` magic + AES-256-GCM, UDID as AAD) through the new `PairingCryptoBridge` callback (UDL `set_pairing_crypto`, registered in the bootstrap before any device open); plaintext records upgrade on first load; legacy plaintext path kept for host tests. Kotlin `PairingCryptoStore` (Keystore alias `sidekick_pairing_key`, synchronised, never throws). VERIFIED: 51 cargo tests (incl. encrypted-format test), clippy clean, gradle testDebugUnitTest + assembleDebug green; on-device re-pair flow in M6.5.
 - [x] **M6.3** Retry with backoff for Wi-Fi/TCP device connections only (never against Apple endpoints/login) + audit Italian error mapping on all user-facing paths. `openDeviceTcpWithRetry` (3 tentativi, backoff 400 ms ×3, cancellation propagates) su restore/NSD/aggiunta manuale; mapper `italianMessage` esaustivo (when senza else). VERIFIED: gradle test green; retry su Wi-Fi instabile in M6.5.
 - [x] **M6.4** README with build steps; `./gradlew testDebugUnitTest assembleDebug` green; cargo tests + clippy green. README in English (stack, prerequisites, build, layout, security notes, limitations). VERIFIED: gradle + 51 cargo tests + clippy all green 2026-12-09.
-- [ ] **M6.5** DELIVERY per `docs/SPEC.md`, then STOP.
+- [x] **M6.5** DELIVERY per `docs/SPEC.md`, then STOP. Device check 2026-12-09 on Pixel 8: install + launch without crashes, scheduler + refresh job run, NSD discovers the iPad live; TCP 62078 connects but first GetValue fails (documented in the Wi-Fi TODO with the exact evidence).
 
 M6 design notes:
 - Contract `LogLevel` = INFO/DEBUG/VERBOSE → Android logcat I/D/V; Rust `log` crate filtered by a `static AtomicU8` checked in a small custom `log::Log` impl writing via `android_log-sys` (keeps the "SideKickCore" tag).
