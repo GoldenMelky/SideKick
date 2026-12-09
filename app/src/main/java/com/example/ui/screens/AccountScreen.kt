@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -33,6 +35,7 @@ import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LockReset
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -75,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.core.AccountType
+import com.example.core.ExportedIdentity
 import com.example.core.AppleAccountSummary
 import com.example.core.ImportedCertificate
 import com.example.core.AppleAccount
@@ -117,6 +121,28 @@ fun AccountRoute(
             }
         }
     }
+    // M15: export of the Apple signing identity as .p12 (SAF save).
+    val exportedIdentity by viewModel.exportedIdentity.collectAsStateWithLifecycle()
+    val p12Saver = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/x-pkcs12")
+    ) { uri ->
+        if (uri != null) viewModel.saveExportedP12(uri) else viewModel.dismissExport()
+    }
+    exportedIdentity?.let { identity ->
+        ExportIdentityDialog(
+            identity = identity,
+            onCopyPassword = {
+                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                clipboard?.setPrimaryClip(
+                    ClipData.newPlainText("sidekick-p12-password", identity.password)
+                )
+                onShowSnackbar(context.getString(R.string.export_password_copied))
+            },
+            onSave = { p12Saver.launch("SideKick-" + identity.serialNumber + ".p12") },
+            onDismiss = { viewModel.dismissExport() }
+        )
+    }
+
     pendingCertUri?.let { uri ->
         var password by remember(uri) { mutableStateOf("") }
         AlertDialog(
@@ -173,6 +199,7 @@ fun AccountRoute(
         onResetPairing = viewModel::resetPairingFiles,
         onSelectAccount = viewModel::selectAccount,
         onImportCertificate = { certPicker.launch(arrayOf("*/*")) },
+        onExportIdentity = viewModel::exportIdentity,
         onDeleteCertificate = viewModel::deleteCertificate,
         selectedSigningCertificate = uiState.selectedSigningCertificate,
         onSelectSigningCertificate = viewModel::selectSigningCertificate,
@@ -199,6 +226,7 @@ fun AccountScreen(
     onDeleteCertificate: (String) -> Unit,
     selectedSigningCertificate: String?,
     onSelectSigningCertificate: (String?) -> Unit,
+    onExportIdentity: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (uiState.isLoading) {
@@ -311,6 +339,11 @@ fun AccountScreen(
                                 onDelete = onDeleteCertificate,
                                 onSelectSigning = onSelectSigningCertificate
                             )
+                            // M15: export the Apple signing identity as .p12.
+                            ExportIdentityCard(
+                                enabled = uiState.account != null,
+                                onExport = onExportIdentity
+                            )
                         }
                         Column(
                             modifier = Modifier.weight(1f),
@@ -365,6 +398,13 @@ fun AccountScreen(
                         onImport = onImportCertificate,
                         onDelete = onDeleteCertificate,
                         onSelectSigning = onSelectSigningCertificate
+                    )
+                }
+                // M15: export the Apple signing identity as .p12.
+                item {
+                    ExportIdentityCard(
+                        enabled = uiState.account != null,
+                        onExport = onExportIdentity
                     )
                 }
                 item {
@@ -1151,4 +1191,120 @@ private fun AccountErrorPreview() {
             onRetry = {}
         )
     }
+}
+
+/**
+ * M15: card that triggers the signing-identity export (Apple-issued
+ * certificate + private key as .p12), for import into AltStore /
+ * SideStore / LiveContainer. The dialog with the file password lives in
+ * AccountRoute because it needs the SAF launcher.
+ */
+@Composable
+private fun ExportIdentityCard(
+    enabled: Boolean,
+    onExport: () -> Unit
+) {
+    Card(
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Upload,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = stringResource(R.string.export_identity_title),
+                    style = MaterialTheme.typography.titleMedium
+                )
+            }
+            Text(
+                text = stringResource(R.string.export_identity_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Button(
+                onClick = onExport,
+                enabled = enabled,
+                modifier = Modifier.testTag("export_identity_button")
+            ) {
+                Text(stringResource(R.string.export_identity_button))
+            }
+        }
+    }
+}
+
+/**
+ * M15: shows the exported identity (account, serial, expiry) and its
+ * .p12 password (the machine id, AltStore/SideStore convention) with a
+ * copy action; saving goes through the SAF launcher owned by AccountRoute.
+ */
+@Composable
+private fun ExportIdentityDialog(
+    identity: ExportedIdentity,
+    onCopyPassword: () -> Unit,
+    onSave: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.export_dialog_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = stringResource(R.string.export_account) + ": " + identity.appleId,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    text = stringResource(R.string.export_serial) + ": " + identity.serialNumber,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    text = stringResource(R.string.export_expiry) + ": " + identity.notAfter,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = stringResource(R.string.export_password_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = identity.password,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onCopyPassword) {
+                        Text(stringResource(R.string.export_copy_password))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onSave,
+                modifier = Modifier.testTag("export_save_p12")
+            ) {
+                Text(stringResource(R.string.export_save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.export_cancel))
+            }
+        }
+    )
 }

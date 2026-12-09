@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import android.net.Uri
 import com.example.core.AppleAccount
 import com.example.core.AppleAccountSummary
+import com.example.core.ExportedIdentity
 import com.example.core.ImportedCertificate
 import com.example.core.SimulationControls
 import kotlinx.coroutines.flow.flowOf
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -168,6 +170,43 @@ class AccountViewModel(
                 _events.emit(err.message ?: appContext.getString(R.string.vm_err_import_cert))
             }
         }
+    }
+
+    // ---- M15: export of the Apple signing identity (.p12) ----
+
+    /** Pending export shown in the dialog; null when idle. */
+    private val _exportedIdentity = MutableStateFlow<ExportedIdentity?>(null)
+    val exportedIdentity: StateFlow<ExportedIdentity?> = _exportedIdentity.asStateFlow()
+
+    /** Exports the active account's identity (the core may hit Apple). */
+    fun exportIdentity() {
+        viewModelScope.launch {
+            core.exportSigningIdentity()
+                .onSuccess { _exportedIdentity.value = it }
+                .onFailure { err ->
+                    _events.emit(err.message ?: appContext.getString(R.string.vm_err_export_identity))
+                }
+        }
+    }
+
+    /** Writes the exported p12 to the SAF-picked [uri], then clears it. */
+    fun saveExportedP12(uri: Uri) {
+        val identity = _exportedIdentity.value ?: return
+        viewModelScope.launch {
+            try {
+                appContext.contentResolver.openOutputStream(uri)?.use { it.write(identity.p12) }
+                    ?: throw java.io.IOException("openOutputStream returned null")
+                _exportedIdentity.value = null
+                _events.emit(appContext.getString(R.string.export_done))
+            } catch (t: Throwable) {
+                _events.emit(appContext.getString(R.string.export_save_failed))
+            }
+        }
+    }
+
+    /** Closes the export dialog without saving. */
+    fun dismissExport() {
+        _exportedIdentity.value = null
     }
 
     /** M12c: removes an imported certificate from the library. */
