@@ -362,6 +362,12 @@
     <string name="vm_err_cert_regen">Certificate regeneration error</string>
     <string name="apps_installed_on_n">Installed on %1$d devices</string>
     <string name="apps_installed_devices_title">Devices with the app installed</string>
+    <string name="core_err_account_unknown">Account not registered: sign in before selecting it.</string>
+    <string name="account_accounts_section">Registered accounts</string>
+    <string name="account_active_pill">Active</string>
+    <string name="account_switch_action">Use this account</string>
+    <string name="account_switch_done">Switched to %1$s</string>
+    <string name="vm_err_switch_account">Account switch failed</string>
     <string name="apps_removed">App removed from the library</string>
     <string name="apps_edits_saved">Changes saved for %1$s</string>
     <string name="apps_params_restored">Original parameters restored</string>

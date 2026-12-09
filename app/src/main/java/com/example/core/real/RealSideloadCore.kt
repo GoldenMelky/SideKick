@@ -20,6 +20,7 @@ import androidx.annotation.StringRes
 import com.example.R
 import com.example.background.RefreshSettingsStore
 import com.example.core.AccountType
+import com.example.core.AppleAccountSummary
 import com.example.core.AppleAccount
 import com.example.core.AppStatus
 import com.example.core.ConnectionType
@@ -214,6 +215,9 @@ class RealSideloadCore(
 
     private val _account = MutableStateFlow<AppleAccount?>(null)
     override val account: StateFlow<AppleAccount?> = _account.asStateFlow()
+    // M12: registered accounts (emails only) for the account switcher.
+    private val _accounts = MutableStateFlow<List<AppleAccountSummary>>(emptyList())
+    override val accounts: StateFlow<List<AppleAccountSummary>> = _accounts.asStateFlow()
 
     private val _renewalHistory = MutableStateFlow<List<RenewalHistoryItem>>(emptyList())
     override val renewalHistory: StateFlow<List<RenewalHistoryItem>> = _renewalHistory.asStateFlow()
@@ -888,6 +892,7 @@ class RealSideloadCore(
             if (activate) activeEmail = email
             persistAccountRegistry()
         }
+        publishAccounts()
     }
 
     /** Removes [email] from the registry (logout); state cleanup is separate. */
@@ -897,7 +902,60 @@ class RealSideloadCore(
             if (activeEmail == email) activeEmail = null
             persistAccountRegistry()
         }
+        publishAccounts()
     }
+
+    /** Republishes the account summaries for the switcher UI (M12). */
+    private fun publishAccounts() {
+        val active = activeAccountEmail()
+        val signedIn = _account.value
+        _accounts.value = synchronized(accountRegistryLock) {
+            accountRecords.map { rec ->
+                AppleAccountSummary(
+                    email = rec.email,
+                    isActive = rec.email == active,
+                    isSignedIn = rec.email == active &&
+                        signedIn?.email.equals(rec.email, ignoreCase = true),
+                    addedAtMs = rec.addedAtMs
+                )
+            }
+        }
+    }
+
+    override suspend fun selectAccount(email: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            val known = synchronized(accountRegistryLock) {
+                accountRecords.any { it.email == email }
+            }
+            if (!known) {
+                return@withContext failure(str(R.string.core_err_account_unknown))
+            }
+            val blob = try {
+                SessionVault(accountSessionFile(email)).load()
+            } catch (t: Throwable) {
+                Log.w(TAG, "lettura sessione account fallita nel cambio account", t)
+                null
+            } ?: return@withContext failure(str(R.string.core_err_session_unavailable))
+            try {
+                val info = appleRestoreSession(
+                    blob,
+                    _anisetteUrl.value,
+                    accountAppleDir(email).path
+                )
+                _account.value = info.toAppleAccount(isSignedIn = true)
+                registerAccount(email, activate = true)
+                Log.i(TAG, "account attivo cambiato in: $email")
+                Result.success(Unit)
+            } catch (e: SidekickException) {
+                Log.w(TAG, "cambio account fallito: ${e.userMessage()}")
+                failure(e.userMessage())
+            } catch (e: InternalException) {
+                Log.e(TAG, "panic del core durante il cambio account", e)
+                failure(str(R.string.core_err_internal_retry))
+            } finally {
+                publishAccounts()
+            }
+        }
 
     /** Loads accounts.json; a corrupt file is preserved (same policy). */
     private fun loadAccountRegistry() {
@@ -1616,6 +1674,7 @@ class RealSideloadCore(
                 registerAccount(info.email, activate = true)
                 migrateLegacyState(info.email)
             }
+            publishAccounts()
             Log.i(TAG, "sessione Apple ripristinata")
         } catch (e: SidekickException) {
             // Honest failure: stay signed out, keep the blob.
@@ -1680,6 +1739,7 @@ class RealSideloadCore(
             }
             registerAccount(info.email, activate = true)
             _account.value = account
+            publishAccounts()
             Log.i(TAG, "login Apple riuscito")
             Result.success(account)
         } catch (e: SidekickException) {
@@ -2426,6 +2486,7 @@ class RealSideloadCore(
             Log.w(TAG, "pulizia stato anisette fallita", t)
         }
         _account.value = null
+        publishAccounts()
         Log.i(TAG, "logout Apple completato")
         Result.success(Unit)
     }

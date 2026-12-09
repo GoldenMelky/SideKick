@@ -74,6 +74,19 @@ interface SideloadCore {
      */
     suspend fun refreshInstalledBundles(deviceId: String): Result<Int>
 
+    // ---- M12: multi-account Apple ----
+    /**
+     * Account Apple registrati sul dispositivo (M12). Al massimo uno è
+     * attivo/connesso; gli altri conservano sessione e stato separati.
+     */
+    val accounts: StateFlow<List<AppleAccountSummary>>
+
+    /**
+     * Rende [email] l'account attivo: ripristina la sessione salvata nel
+     * namespace dell'account (nessuna reinserimento della password).
+     */
+    suspend fun selectAccount(email: String): Result<Unit>
+
     // ---- v2: libreria IPA ----
     suspend fun signOnlyApp(appId: String): Result<IpaApp>
     suspend fun deleteApp(appId: String): Result<Unit>
@@ -213,6 +226,14 @@ data class IpaApp(
     val enableFileSharing: Boolean = false,
     val forceDebugMode: Boolean = false,
     val extraEntitlements: String = ""
+)
+
+/** Summary of a registered Apple account (M12); never contains secrets. */
+data class AppleAccountSummary(
+    val email: String,
+    val isActive: Boolean,
+    val isSignedIn: Boolean,
+    val addedAtMs: Long
 )
 
 data class IpaEdits(

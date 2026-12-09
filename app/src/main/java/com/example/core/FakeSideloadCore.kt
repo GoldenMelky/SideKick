@@ -679,6 +679,11 @@ class FakeSideloadCore : SideloadCore, SimulationControls {
     override suspend fun refreshInstalledBundles(deviceId: String): Result<Int> =
         Result.success(0)
 
+    // M12: empty account library in the Fake; select is a no-op. Removed in M16.
+    override val accounts: StateFlow<List<AppleAccountSummary>> = MutableStateFlow(emptyList())
+
+    override suspend fun selectAccount(email: String): Result<Unit> = Result.success(Unit)
+
     override suspend fun setDeviceAutoRefresh(deviceId: String, enabled: Boolean): Result<Unit> {
         _devices.update { list ->
             list.map { if (it.id == deviceId) it.copy(autoRefreshEnabled = enabled) else it }
