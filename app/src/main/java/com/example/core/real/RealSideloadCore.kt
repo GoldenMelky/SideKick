@@ -518,6 +518,39 @@ class RealSideloadCore(
         wirelessKeys.getOrPut(ip) { -1 - wirelessKeySeq.getAndIncrement() }
 
     /** Cheap TCP probe before spending time on the full FFI session open. */
+    /**
+     * M6.3: opens a lockdown TCP session with bounded retries and
+     * exponential backoff (400 ms, then ×3). Only Wi-Fi device
+     * connections are retried — never Apple endpoints (SPEC).
+     * Cancellation propagates immediately.
+     */
+    private suspend fun openDeviceTcpWithRetry(
+        ip: String,
+        pairingDir: String,
+        attempts: Int = 3,
+    ): DeviceHandle {
+        var delayMs = TCP_RETRY_BASE_DELAY_MS
+        var lastError: Throwable? = null
+        repeat(attempts) { attempt ->
+            if (attempt > 0) {
+                delay(delayMs)
+                delayMs *= 3
+            }
+            try {
+                return openDeviceTcp(ip, pairingDir)
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                lastError = t
+                Log.w(
+                    TAG,
+                    "apertura TCP $ip fallita (tentativo ${attempt + 1}/$attempts): " +
+                        t.javaClass.simpleName
+                )
+            }
+        }
+        throw lastError ?: IllegalStateException("apertura TCP $ip fallita")
+    }
+
     private fun tcpReachable(ip: String, port: Int, timeoutMs: Int): Boolean =
         try {
             Socket().use { it.connect(InetSocketAddress(ip, port), timeoutMs); true }
@@ -747,7 +780,7 @@ class RealSideloadCore(
                     trackOfflineWireless(rec)
                     continue
                 }
-                handle = openDeviceTcp(rec.ip, pairingDir.path)
+                handle = openDeviceTcpWithRetry(rec.ip, pairingDir.path)
                 trackWireless(rec.ip, handle, handle.getDeviceInfo(), nameHint = rec.name)
                 handle = null // ownership transferred to the entry
             } catch (t: Throwable) {
@@ -1727,7 +1760,7 @@ class RealSideloadCore(
                             return@async null
                         }
                         val handle = try {
-                            openDeviceTcp(ip, pairingDir.path)
+                            openDeviceTcpWithRetry(ip, pairingDir.path)
                         } catch (t: Throwable) {
                             Log.w(TAG, "NSD: apertura lockdown TCP fallita per $ip", t)
                             return@async null
@@ -1803,7 +1836,7 @@ class RealSideloadCore(
                 } catch (_: Throwable) {}
             }
             try {
-                val opened = openDeviceTcp(ip, pairingDir.path)
+                val opened = openDeviceTcpWithRetry(ip, pairingDir.path)
                 handle = opened
                 val device = trackWireless(ip, opened, opened.getDeviceInfo(), nameHint = name.trim())
                 Result.success(device)
@@ -2095,6 +2128,9 @@ class RealSideloadCore(
 
         /** Lockdown TCP port (mirrors the Rust LOCKDOWN_PORT constant). */
         const val WIRELESS_LOCKDOWN_PORT = 62078
+
+        /** M6.3: first retry delay for Wi-Fi lockdown TCP opens. */
+        const val TCP_RETRY_BASE_DELAY_MS = 400L
 
         /** How long NSD discovery collects services before verification. */
         const val NSD_SCAN_WINDOW_MS = 5_000L
