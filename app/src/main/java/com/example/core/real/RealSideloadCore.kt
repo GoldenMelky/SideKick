@@ -1468,13 +1468,31 @@ class RealSideloadCore(
                 it.copy(status = AppStatus.INSTALLED, daysRemaining = 7, hoursRemaining = 168)
             } else it
         }
-        // Best-effort counter: the core does not report whether a NEW App ID
-        // was actually registered, so mirror the contract's visible behavior.
-        _account.value = _account.value?.let { acc ->
-            acc.copy(
-                weeklyAppIdsUsed = (acc.weeklyAppIdsUsed + 1)
-                    .coerceAtMost(acc.weeklyAppIdsMax)
-            )
+        // M9: no optimistic counter bump. The quota now comes from
+        // Apple's availableQuantity (Rust enrich), refreshed in the
+        // background right after the install: only a NEW App ID created
+        // on the portal actually consumes the weekly allowance.
+        scope.launch { refreshAccountQuota() }
+    }
+
+    /**
+     * M9: best-effort re-read of the Apple account info (session restore
+     * path, no password) so the Account screen shows the real weekly App
+     * ID quota after a mutation. Never throws, never retries.
+     */
+    private suspend fun refreshAccountQuota() {
+        val blob = try {
+            sessionVault.load()
+        } catch (t: Throwable) {
+            Log.w(TAG, "refresh quota: sessione non leggibile", t)
+            return
+        } ?: return
+        try {
+            val info = appleRestoreSession(blob, _anisetteUrl.value, appleDir.path)
+            _account.value = info.toAppleAccount(isSignedIn = true)
+            Log.i(TAG, "quota app-id aggiornata da Apple")
+        } catch (t: Throwable) {
+            Log.w(TAG, "refresh quota app-id fallito (best effort)", t)
         }
     }
 
