@@ -48,8 +48,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.ui.graphics.StrokeCap
+
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -698,11 +697,27 @@ private fun PipelineStepperCard(steps: List<InstallStep>) {
                                 tint = MaterialTheme.colorScheme.outline,
                                 modifier = Modifier.size(20.dp)
                             )
-                            StepState.RUNNING -> CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.5.dp,
-                                color = ext.info
-                            )
+                            StepState.RUNNING -> if (step.progress > 0.001f) {
+                                // User request: determinate ring instead of
+                                // the old indeterminate spinner + linear bar.
+                                // Stages that report a percentage (upload)
+                                // fill the ring for real.
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.5.dp,
+                                    color = ext.info,
+                                    progress = { step.progress.coerceIn(0f, 1f) },
+                                    trackColor = MaterialTheme.colorScheme.surfaceVariant
+                                )
+                            } else {
+                                // Stages with unknown progress keep an
+                                // indeterminate spinner (honest "working").
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.5.dp,
+                                    color = ext.info
+                                )
+                            }
                             StepState.DONE -> Icon(
                                 imageVector = Icons.Filled.CheckCircle,
                                 contentDescription = null,
@@ -738,31 +753,15 @@ private fun PipelineStepperCard(steps: List<InstallStep>) {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             }
                         )
-                        // M7: stages that report a percentage show a real
-                        // Material 3 progress bar instead of relying on the
-                        // spinner alone. progress == 0 (unknown) keeps the
-                        // spinner-only look above.
+                        // User request: the determinate ring above replaces
+                        // the old linear bar; only the percentage label is
+                        // kept for stages that report progress.
                         if (step.state == StepState.RUNNING && step.progress > 0.001f) {
-                            Spacer(Modifier.height(4.dp))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                LinearProgressIndicator(
-                                    progress = { step.progress.coerceIn(0f, 1f) },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(6.dp),
-                                    strokeCap = StrokeCap.Round,
-                                    color = ext.info,
-                                    trackColor = MaterialTheme.colorScheme.surfaceVariant
-                                )
-                                Text(
-                                    text = "${(step.progress.coerceIn(0f, 1f) * 100).toInt()}%",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = ext.info
-                                )
-                            }
+                            Text(
+                                text = "${(step.progress.coerceIn(0f, 1f) * 100).toInt()}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ext.info
+                            )
                         }
                     }
                 }
