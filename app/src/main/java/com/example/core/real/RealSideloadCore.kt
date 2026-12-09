@@ -27,6 +27,7 @@ import com.example.core.AppleAccount
 import com.example.core.AppStatus
 import com.example.core.ConnectionType
 import com.example.core.Device
+import com.example.core.ExportedIdentity
 import com.example.core.IpaApp
 import com.example.core.IpaEdits
 import com.example.core.InstallStage
@@ -50,6 +51,7 @@ import com.example.core.real.uniffi.InstalledApp as RustInstalledApp
 import com.example.core.real.uniffi.InternalException
 import com.example.core.real.uniffi.IpaEditSpec
 import com.example.core.real.uniffi.SidekickException
+import com.example.core.real.uniffi.ExportedIdentity as RustExportedIdentity
 import com.example.core.real.uniffi.SigningIdentity
 import com.example.core.real.uniffi.TwoFactorBridge
 import com.example.core.real.uniffi.appleLogin
@@ -63,6 +65,7 @@ import com.example.core.real.uniffi.openDevice
 import com.example.core.real.uniffi.openDeviceTcp
 import com.example.core.real.uniffi.setPairingCrypto
 import com.example.core.real.uniffi.setLogLevel as rustSetLogLevel
+import com.example.core.real.uniffi.exportSigningIdentity as rustExportSigningIdentity
 import com.example.core.real.uniffi.signOnlyApp as rustSignOnlyApp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -1395,6 +1398,41 @@ class RealSideloadCore(
         MessageDigest.getInstance("SHA-256")
             .digest(text.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
+
+    // ---- M15: export the signing identity (p12 for AltStore/SideStore) ----
+
+    override suspend fun exportSigningIdentity(): Result<ExportedIdentity> =
+        withContext(Dispatchers.IO) {
+            val sessionBlob = loadActiveSessionBlob()
+                ?: return@withContext failure(str(R.string.core_err_session_unavailable))
+            try {
+                val exported = rustExportSigningIdentity(
+                    sessionBlob,
+                    _anisetteUrl.value,
+                    accountStorageDirForActive().path,
+                    vaultStore
+                )
+                Result.success(
+                    ExportedIdentity(
+                        p12 = exported.p12,
+                        password = exported.password,
+                        serialNumber = exported.serialNumber,
+                        notAfter = exported.notAfter,
+                        appleId = exported.appleId
+                    )
+                )
+            } catch (e: SidekickException) {
+                Log.w(TAG, "export identita fallito: ${e.message}")
+                failure(e.userMessage())
+            } catch (e: InternalException) {
+                Log.e(TAG, "panic del core durante l'export identita", e)
+                failure(str(R.string.core_err_internal_retry))
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                Log.e(TAG, "export identita fallito", t)
+                failure(str(R.string.core_err_export_identity))
+            }
+        }
 
     private fun CertRecord.toImportedCertificate() = ImportedCertificate(
         id = id,

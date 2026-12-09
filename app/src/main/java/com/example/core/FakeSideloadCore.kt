@@ -715,6 +715,10 @@ class FakeSideloadCore : SideloadCore, SimulationControls {
     override suspend fun downloadStoreApp(app: StoreApp): Result<IpaApp> =
         Result.failure(IllegalStateException("Non implementato nel Fake"))
 
+    // M15: export nel Fake (nessuna rete). Rimosso in M16.
+    override suspend fun exportSigningIdentity(): Result<ExportedIdentity> =
+        Result.failure(IllegalStateException("Non implementato nel Fake"))
+
     override suspend fun setDeviceAutoRefresh(deviceId: String, enabled: Boolean): Result<Unit> {
         _devices.update { list ->
             list.map { if (it.id == deviceId) it.copy(autoRefreshEnabled = enabled) else it }

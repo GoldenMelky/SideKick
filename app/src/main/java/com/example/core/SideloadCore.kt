@@ -135,6 +135,14 @@ interface SideloadCore {
      */
     suspend fun downloadStoreApp(app: StoreApp): Result<IpaApp>
 
+    /**
+     * M15: esporta l'identità di firma Apple dell'account attivo come
+     * PKCS#12 (p12 + password = machine id), per l'import in AltStore /
+     * SideStore / LiveContainer. Azione dell'utente: può creare/revocare
+     * certificati sul portal come una firma, mai automatica.
+     */
+    suspend fun exportSigningIdentity(): Result<ExportedIdentity>
+
     // ---- v2: libreria IPA ----
     suspend fun signOnlyApp(appId: String): Result<IpaApp>
     suspend fun deleteApp(appId: String): Result<Unit>
@@ -372,4 +380,17 @@ data class StoreApp(
     val downloadUrl: String,
     val sha256: String,
     val sizeBytes: Long
+)
+
+/**
+ * M15: identità di firma esportata per tool esterni (AltStore / SideStore
+ * / LiveContainer). [password] è il machine id: la convenzione del vendor
+ * per l'import nei tool citati.
+ */
+data class ExportedIdentity(
+    val p12: ByteArray,
+    val password: String,
+    val serialNumber: String,
+    val notAfter: String,
+    val appleId: String
 )
