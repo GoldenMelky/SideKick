@@ -46,6 +46,18 @@ interface SideloadCore {
     suspend fun setDeviceAutoRefresh(deviceId: String, enabled: Boolean): Result<Unit>
     suspend fun addManualWirelessDevice(name: String, ipAddress: String): Result<Device>
 
+    // ---- M8: gestione app sul dispositivo ----
+    /**
+     * Elenco delle app installate sul dispositivo connesso (letta dal
+     * dispositivo via installation_proxy, mai inventata). `userOnly = true`
+     * filtra le app di sistema. I campi displayName/version possono essere
+     * vuoti se il dispositivo non li riporta.
+     */
+    suspend fun listInstalledApps(deviceId: String, userOnly: Boolean): Result<List<InstalledApp>>
+
+    /** Disinstalla un'app dal dispositivo. I dati dell'app non vengono rimossi. */
+    suspend fun uninstallApp(deviceId: String, bundleId: String): Result<Unit>
+
     // ---- v2: libreria IPA ----
     suspend fun signOnlyApp(appId: String): Result<IpaApp>
     suspend fun deleteApp(appId: String): Result<Unit>
@@ -127,6 +139,20 @@ enum class LogLevel {
     DEBUG,
     VERBOSE
 }
+
+/**
+ * M8: un'app installata su un dispositivo connesso, letta dal dispositivo
+ * (installation_proxy). `displayName`/`version`/`applicationType` possono
+ * essere vuoti se il dispositivo non riporta quei valori: la UI mostra il
+ * bundle id come ripiego.
+ */
+data class InstalledApp(
+    val bundleId: String,
+    val displayName: String,
+    val version: String,
+    /** "User"/"System"/"Hosted"... oppure vuoto se sconosciuto. */
+    val applicationType: String
+)
 
 data class Device(
     val id: String,

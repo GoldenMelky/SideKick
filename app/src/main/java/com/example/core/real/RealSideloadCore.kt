@@ -26,6 +26,7 @@ import com.example.core.IpaApp
 import com.example.core.IpaEdits
 import com.example.core.InstallStage
 import com.example.core.InstallStep
+import com.example.core.InstalledApp
 import com.example.core.LogLevel
 import com.example.core.RefreshEvent
 import com.example.core.RefreshStatus
@@ -38,6 +39,7 @@ import com.example.core.real.uniffi.DeviceHandle
 import com.example.core.real.uniffi.DeviceInfo
 import com.example.core.real.uniffi.InstallProgressBridge
 import com.example.core.real.uniffi.InstallStep as RustInstallStep
+import com.example.core.real.uniffi.InstalledApp as RustInstalledApp
 import com.example.core.real.uniffi.InternalException
 import com.example.core.real.uniffi.IpaEditSpec
 import com.example.core.real.uniffi.SidekickException
@@ -883,6 +885,56 @@ class RealSideloadCore(
                 failure(e.italianMessage())
             } catch (e: InternalException) {
                 Log.e(TAG, "panic del core durante revealDeveloperMode", e)
+                failure("Errore interno del core. Riprova.")
+            }
+        }
+
+    // ---- M8: gestione app sul dispositivo ----
+
+    override suspend fun listInstalledApps(
+        deviceId: String,
+        userOnly: Boolean
+    ): Result<List<InstalledApp>> = withContext(Dispatchers.IO) {
+        val entry = findEntry(deviceId)
+            ?: return@withContext failure("Dispositivo non connesso")
+        val handle = entry.handle
+            ?: return@withContext failure("Dispositivo non connesso")
+        try {
+            val apps = handle.listInstalledApps(userOnly)
+            Result.success(
+                apps.map {
+                    InstalledApp(
+                        bundleId = it.bundleId,
+                        displayName = it.displayName,
+                        version = it.version,
+                        applicationType = it.applicationType
+                    )
+                }
+            )
+        } catch (e: SidekickException) {
+            Log.w(TAG, "elenco app installate fallito", e)
+            failure(e.italianMessage())
+        } catch (e: InternalException) {
+            Log.e(TAG, "panic del core durante listInstalledApps", e)
+            failure("Errore interno del core. Riprova.")
+        }
+    }
+
+    override suspend fun uninstallApp(deviceId: String, bundleId: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            val entry = findEntry(deviceId)
+                ?: return@withContext failure("Dispositivo non connesso")
+            val handle = entry.handle
+                ?: return@withContext failure("Dispositivo non connesso")
+            try {
+                handle.uninstallApp(bundleId)
+                Log.i(TAG, "app disinstallata da richiesta utente: $bundleId")
+                Result.success(Unit)
+            } catch (e: SidekickException) {
+                Log.w(TAG, "disinstallazione $bundleId fallita", e)
+                failure(e.italianMessage())
+            } catch (e: InternalException) {
+                Log.e(TAG, "panic del core durante uninstallApp", e)
                 failure("Errore interno del core. Riprova.")
             }
         }

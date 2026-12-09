@@ -645,6 +645,33 @@ class FakeSideloadCore : SideloadCore, SimulationControls {
         return Result.success(Unit)
     }
 
+    // ---- M8: gestione app sul dispositivo ----
+    // Fake behaviour: a fixed sample list so the UI can be developed; the
+    // uninstall is a no-op success. Removed together with the Fake in M16.
+
+    override suspend fun listInstalledApps(
+        deviceId: String,
+        userOnly: Boolean
+    ): Result<List<InstalledApp>> = Result.success(
+        listOf(
+            InstalledApp(
+                bundleId = "com.example.fakeapp1",
+                displayName = "App Demo 1",
+                version = "1.0",
+                applicationType = "User"
+            ),
+            InstalledApp(
+                bundleId = "com.example.fakeapp2",
+                displayName = "App Demo 2",
+                version = "2.1.0",
+                applicationType = "User"
+            )
+        )
+    )
+
+    override suspend fun uninstallApp(deviceId: String, bundleId: String): Result<Unit> =
+        Result.success(Unit)
+
     override suspend fun setDeviceAutoRefresh(deviceId: String, enabled: Boolean): Result<Unit> {
         _devices.update { list ->
             list.map { if (it.id == deviceId) it.copy(autoRefreshEnabled = enabled) else it }
