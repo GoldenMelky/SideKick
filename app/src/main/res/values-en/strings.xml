@@ -210,6 +210,7 @@
     <string name="account_team_id">Team ID: %1$s</string>
     <string name="account_btn_logout">Sign out</string>
     <string name="account_btn_login">Sign in with Apple ID</string>
+    <string name="account_add">Add another account</string>
     <string name="account_login_email">Apple ID email</string>
     <string name="account_login_password">Password</string>
     <string name="account_login_note">Credentials are sent exclusively to Apple through the Anisette server for certificate issuance.</string>

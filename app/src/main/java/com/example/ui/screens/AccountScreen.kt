@@ -329,13 +329,13 @@ fun AccountScreen(
                                 onLogin = onLogin,
                                 onLogout = onLogout
                             )
-                            // M12: switcher shown only with 2+ accounts.
-                            if (uiState.accounts.size > 1) {
-                                AccountsCard(
-                                    accounts = uiState.accounts,
-                                    onSelectAccount = onSelectAccount
-                                )
-                            }
+                            // M12: account switcher; always visible so a
+                            // second account can be added (item 5).
+                            AccountsCard(
+                                accounts = uiState.accounts,
+                                onSelectAccount = onSelectAccount,
+                                onAddAccount = onLogin
+                            )
                             AnisetteServerCard(
                                 initialUrl = uiState.anisetteUrl,
                                 status = uiState.anisetteStatus,
@@ -393,14 +393,13 @@ fun AccountScreen(
                         onLogout = onLogout
                     )
                 }
-                // M12: switcher shown only with 2+ accounts.
-                if (uiState.accounts.size > 1) {
-                    item {
-                        AccountsCard(
-                            accounts = uiState.accounts,
-                            onSelectAccount = onSelectAccount
-                        )
-                    }
+                // M12: account switcher; always visible (add-account entry).
+                item {
+                    AccountsCard(
+                        accounts = uiState.accounts,
+                        onSelectAccount = onSelectAccount,
+                        onAddAccount = onLogin
+                    )
                 }
                 item {
                     AnisetteServerCard(
@@ -665,8 +664,10 @@ private fun AppleAccountCard(
 @Composable
 private fun AccountsCard(
     accounts: List<AppleAccountSummary>,
-    onSelectAccount: (String) -> Unit
+    onSelectAccount: (String) -> Unit,
+    onAddAccount: (String, String) -> Unit
 ) {
+    var showAddDialog by remember { mutableStateOf(false) }
     Card(
         shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
@@ -722,7 +723,66 @@ private fun AccountsCard(
                     }
                 }
             }
+
+            // Item 5: entry point to log in with a SECOND Apple ID without
+            // logging out. The card is now always visible (even with one
+            // account) so this button is always reachable. It reuses the
+            // same login path as the main form (2FA dialog included).
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            TextButton(
+                onClick = { showAddDialog = true },
+                modifier = Modifier.testTag("account_add_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Add,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.account_add))
+            }
         }
+    }
+
+    if (showAddDialog) {
+        var email by remember { mutableStateOf("") }
+        var password by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showAddDialog = false },
+            title = { Text(stringResource(R.string.account_add)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = email,
+                        onValueChange = { email = it },
+                        label = { Text(stringResource(R.string.account_login_email)) },
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = { Text(stringResource(R.string.account_login_password)) },
+                        singleLine = true
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = email.isNotBlank() && password.isNotEmpty(),
+                    onClick = {
+                        onAddAccount(email.trim(), password)
+                        showAddDialog = false
+                    }
+                ) {
+                    Text(stringResource(R.string.store_add))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddDialog = false }) {
+                    Text(stringResource(R.string.store_cancel))
+                }
+            }
+        )
     }
 }
 

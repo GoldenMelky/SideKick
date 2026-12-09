@@ -209,6 +209,7 @@
     <string name="account_team_id">Team ID: %1$s</string>
     <string name="account_btn_logout">Esci</string>
     <string name="account_btn_login">Accedi con Apple ID</string>
+    <string name="account_add">Aggiungi un altro account</string>
     <string name="account_login_email">Email Apple ID</string>
     <string name="account_login_password">Password</string>
     <string name="account_login_note">Le credenziali vengono inviate esclusivamente ad Apple tramite server Anisette per il rilascio del certificato.</string>
