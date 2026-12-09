@@ -41,6 +41,10 @@ class StoreViewModel(
     private val _downloadingAppId = MutableStateFlow<String?>(null)
     val downloadingAppId: StateFlow<String?> = _downloadingAppId.asStateFlow()
 
+    /** 0f..1f progress of the in-flight download (-1f = unknown). */
+    private val _downloadProgress = MutableStateFlow(-1f)
+    val downloadProgress: StateFlow<Float> = _downloadProgress.asStateFlow()
+
     private val _events = MutableSharedFlow<String>()
     val events: SharedFlow<String> = _events.asSharedFlow()
 
@@ -90,7 +94,12 @@ class StoreViewModel(
     fun download(app: StoreApp) {
         viewModelScope.launch {
             _downloadingAppId.value = app.id
-            core.downloadStoreApp(app)
+            _downloadProgress.value = -1f
+            // Progress variant: the callback runs on the IO thread, but
+            // MutableStateFlow.value is thread-safe, so no extra hop needed.
+            core.downloadStoreAppWithProgress(app) { fraction ->
+                _downloadProgress.value = fraction
+            }
                 .onSuccess { imported ->
                     _events.emit(
                         appContext.getString(R.string.store_imported, imported.displayName)
@@ -100,6 +109,7 @@ class StoreViewModel(
                     _events.emit(err.message ?: appContext.getString(R.string.core_err_internal))
                 }
             _downloadingAppId.value = null
+            _downloadProgress.value = -1f
         }
     }
 }

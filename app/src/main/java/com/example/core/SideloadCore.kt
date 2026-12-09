@@ -135,6 +135,17 @@ interface SideloadCore {
      */
     suspend fun downloadStoreApp(app: StoreApp): Result<IpaApp>
 
+    /**
+     * Variante di [downloadStoreApp] con callback di avanzamento:
+     * `onProgress` riceve il progresso 0f..1f (chiamato dal thread di IO,
+     * il chiamante deve aggiornare il proprio stato in modo thread-safe).
+     * Taglia totale sconosciuta = il valore può restare 0f fino al termine.
+     */
+    suspend fun downloadStoreAppWithProgress(
+        app: StoreApp,
+        onProgress: (Float) -> Unit
+    ): Result<IpaApp>
+
     // ---- M14: sorgenti di certificati enterprise remoti ----
     /** Sorgenti di certificati remoti registrate dall'utente (metadati soli). */
     val certificateSources: StateFlow<List<StoreSource>>

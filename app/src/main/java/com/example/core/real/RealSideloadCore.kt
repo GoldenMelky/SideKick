@@ -1242,6 +1242,22 @@ class RealSideloadCore(
         }
 
     override suspend fun downloadStoreApp(app: StoreApp): Result<IpaApp> =
+        downloadStoreAppImpl(app, onProgress = null)
+
+    override suspend fun downloadStoreAppWithProgress(
+        app: StoreApp,
+        onProgress: (Float) -> Unit
+    ): Result<IpaApp> = downloadStoreAppImpl(app, onProgress)
+
+    /**
+     * Shared body of the two download entry points. `onProgress` (nullable)
+     * receives 0f..1f while the IPA streams in; it is invoked on the IO
+     * dispatcher thread, so callers must hop to their own scope.
+     */
+    private suspend fun downloadStoreAppImpl(
+        app: StoreApp,
+        onProgress: ((Float) -> Unit)?
+    ): Result<IpaApp> =
         withContext(Dispatchers.IO) {
             if (!app.downloadUrl.startsWith("http://", ignoreCase = true) &&
                 !app.downloadUrl.startsWith("https://", ignoreCase = true)
@@ -1253,7 +1269,11 @@ class RealSideloadCore(
             val staged = File(appContext.cacheDir, "store-download.tmp")
             try {
                 val computedSha = try {
-                    httpDownloadTo(app.downloadUrl, staged)
+                    httpDownloadTo(app.downloadUrl, staged) { written, total ->
+                        if (total > 0L) {
+                            onProgress?.invoke((written.toDouble() / total.toDouble()).toFloat())
+                        }
+                    }
                 } catch (t: Throwable) {
                     if (t is CancellationException) throw t
                     Log.w(TAG, "download store fallito (${t.javaClass.simpleName})")
@@ -1525,13 +1545,20 @@ class RealSideloadCore(
      * Throws IOException on HTTP errors or when the size cap is exceeded.
      * Returns the computed sha256 as lowercase hex.
      */
-    private fun httpDownloadTo(url: String, target: File): String {
+    private fun httpDownloadTo(
+        url: String,
+        target: File,
+        onProgress: ((writtenBytes: Long, totalBytes: Long) -> Unit)? = null
+    ): String {
         val conn = openHttp(url)
         val digest = MessageDigest.getInstance("SHA-256")
         var written = 0L
         try {
             val code = conn.responseCode
             if (code !in 200..299) throw IOException("HTTP $code")
+            // -1 when the server does not declare Content-Length: progress
+            // stays 0f until completion in that case (documented in contract).
+            val total = conn.contentLengthLong
             conn.inputStream.use { input ->
                 target.outputStream().use { output ->
                     val buffer = ByteArray(COPY_BUFFER_BYTES)
@@ -1544,6 +1571,7 @@ class RealSideloadCore(
                         }
                         digest.update(buffer, 0, read)
                         output.write(buffer, 0, read)
+                        onProgress?.invoke(written, total)
                     }
                 }
             }
