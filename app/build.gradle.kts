@@ -45,8 +45,6 @@ abstract class GenerateUniFFIBindings : Exec() {
   abstract val outDir: DirectoryProperty
 }
 
-val useFakeCore = (providers.gradleProperty("useFake").orNull ?: "false").toBoolean()
-
 val rustDir = rootProject.file("rust")
 val udlFile = rustDir.resolve("sidekick-core/src/sidekick.udl")
 val uniffiToml = rustDir.resolve("sidekick-core/uniffi.toml")
@@ -104,10 +102,6 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-
-    // Selects the core implementation: false = RealSideloadCore (Rust), true = FakeSideloadCore.
-    // Override from the command line with -PuseFake=true.
-    buildConfigField("Boolean", "USE_FAKE_CORE", useFakeCore.toString())
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,

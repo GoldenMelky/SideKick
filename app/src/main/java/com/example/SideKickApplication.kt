@@ -4,13 +4,11 @@ import android.app.Application
 import com.example.background.PrefsRefreshSettingsStore
 import com.example.background.RefreshScheduler
 import com.example.background.RefreshSettingsStore
-import com.example.core.FakeSideloadCore
 import com.example.core.SideloadCore
 import com.example.core.real.RealSideloadCore
 
 /**
- * Unico punto in cui si sceglie l'implementazione del core.
- * Default: core reale (Rust su USB). Con `-PuseFake=true` si usa il Fake.
+ * Unico punto in cui si istanzia il core (Rust su USB).
  */
 class SideKickApplication : Application() {
 
@@ -20,8 +18,7 @@ class SideKickApplication : Application() {
     }
 
     val core: SideloadCore by lazy {
-        if (BuildConfig.USE_FAKE_CORE) FakeSideloadCore()
-        else RealSideloadCore(this, refreshSettingsStore)
+        RealSideloadCore(this, refreshSettingsStore)
     }
 
     override fun onCreate() {

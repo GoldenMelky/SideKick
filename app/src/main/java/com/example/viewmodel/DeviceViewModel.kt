@@ -5,7 +5,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.Device
 import com.example.core.InstalledApp
-import com.example.core.SimulationControls
 import com.example.R
 import com.example.core.SideloadCore
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -22,7 +21,6 @@ import kotlinx.coroutines.launch
 sealed interface DeviceUiState {
     data object Loading : DeviceUiState
     data object Empty : DeviceUiState
-    data class Error(val message: String) : DeviceUiState
     data class Connected(
         val device: Device,
         val isPairingInProgress: Boolean = false,
@@ -46,35 +44,28 @@ data class InstalledAppsUiState(
 
 class DeviceViewModel(
     private val core: SideloadCore,
-    private val appContext: Context,
-    private val sim: SimulationControls? = core as? SimulationControls
+    private val appContext: Context
 ) : ViewModel() {
 
     private val _isPairing = MutableStateFlow(false)
     private val _detailsExpanded = MutableStateFlow(false)
-    private val _forcedError = MutableStateFlow<String?>(null)
     private val _events = MutableSharedFlow<String>()
     val events: SharedFlow<String> = _events.asSharedFlow()
 
     val uiState: StateFlow<DeviceUiState> = kotlinx.coroutines.flow.combine(
         core.devices,
         _isPairing,
-        _detailsExpanded,
-        _forcedError
-    ) { devices, pairing, expanded, forcedErr ->
-        if (forcedErr != null) {
-            DeviceUiState.Error(forcedErr)
+        _detailsExpanded
+    ) { devices, pairing, expanded ->
+        val activeUsb = devices.firstOrNull { it.isConnected }
+        if (activeUsb == null) {
+            DeviceUiState.Empty
         } else {
-            val activeUsb = devices.firstOrNull { it.isConnected }
-            if (activeUsb == null) {
-                DeviceUiState.Empty
-            } else {
-                DeviceUiState.Connected(
-                    device = activeUsb,
-                    isPairingInProgress = pairing,
-                    isDetailsExpanded = expanded
-                )
-            }
+            DeviceUiState.Connected(
+                device = activeUsb,
+                isPairingInProgress = pairing,
+                isDetailsExpanded = expanded
+            )
         }
     }.stateIn(
         scope = viewModelScope,
@@ -105,20 +96,6 @@ class DeviceViewModel(
 
     fun disconnectDevice(deviceId: String) {
         viewModelScope.launch { core.disconnectDevice(deviceId) }
-    }
-
-    fun simulateConnect(paired: Boolean = true, devMode: Boolean = true) {
-        _forcedError.value = null
-        sim?.simulateUsbConnect(paired = paired, devMode = devMode)
-    }
-
-    fun simulateError() {
-        _forcedError.value = appContext.getString(R.string.device_usbmuxd_unavailable)
-    }
-
-    fun clearErrorAndRetry() {
-        _forcedError.value = null
-        sim?.simulateUsbConnect(paired = true, devMode = true)
     }
 
     fun markDeveloperModeEnabled(deviceId: String) {

@@ -53,7 +53,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -184,7 +183,6 @@ fun AccountRoute(
         onLogout = viewModel::logout,
         onTestAnisette = viewModel::testAnisette,
         onSetLogLevel = viewModel::setLogLevel,
-        onSimulateRandomErrors = viewModel::setSimulateRandomErrors,
         onClearCache = viewModel::clearCache,
         onExportLogs = {
             val sampleDiagnostic = "SideKick v1.0.0\nLogLevel=${uiState.logLevel}\nAnisette=${uiState.anisetteUrl}\nAccount=${uiState.account?.email ?: "none"}"
@@ -216,7 +214,6 @@ fun AccountScreen(
     onLogout: () -> Unit,
     onTestAnisette: (String) -> Unit,
     onSetLogLevel: (LogLevel) -> Unit,
-    onSimulateRandomErrors: (Boolean) -> Unit,
     onClearCache: () -> Unit,
     onExportLogs: () -> Unit,
     onRegenerateCert: () -> Unit,
@@ -351,10 +348,8 @@ fun AccountScreen(
                         ) {
                             AdvancedSettingsCard(
                                 logLevel = uiState.logLevel,
-                                simulateErrors = uiState.simulateRandomErrors,
                                 isBusy = uiState.isBusyAdvancedAction,
                                 onSetLogLevel = onSetLogLevel,
-                                onSimulateErrors = onSimulateRandomErrors,
                                 onClearCache = onClearCache,
                                 onExportLogs = onExportLogs,
                                 onRegenerateCert = onRegenerateCert,
@@ -410,10 +405,8 @@ fun AccountScreen(
                 item {
                     AdvancedSettingsCard(
                         logLevel = uiState.logLevel,
-                        simulateErrors = uiState.simulateRandomErrors,
                         isBusy = uiState.isBusyAdvancedAction,
                         onSetLogLevel = onSetLogLevel,
-                        onSimulateErrors = onSimulateRandomErrors,
                         onClearCache = onClearCache,
                         onExportLogs = onExportLogs,
                         onRegenerateCert = onRegenerateCert,
@@ -932,10 +925,8 @@ private fun AnisetteServerCard(
 @Composable
 private fun AdvancedSettingsCard(
     logLevel: LogLevel,
-    simulateErrors: Boolean,
     isBusy: Boolean,
     onSetLogLevel: (LogLevel) -> Unit,
-    onSimulateErrors: (Boolean) -> Unit,
     onClearCache: () -> Unit,
     onExportLogs: () -> Unit,
     onRegenerateCert: () -> Unit,
@@ -966,23 +957,6 @@ private fun AdvancedSettingsCard(
                         label = { Text(level.name) }
                     )
                 }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = stringResource(R.string.account_simulate_errors),
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.weight(1f)
-                )
-                Switch(
-                    checked = simulateErrors,
-                    onCheckedChange = onSimulateErrors,
-                    modifier = Modifier.testTag("account_simulate_errors_switch")
-                )
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -1112,7 +1086,6 @@ private fun AccountSignedInPreview() {
             onLogout = {},
             onTestAnisette = {},
             onSetLogLevel = {},
-            onSimulateRandomErrors = {},
             onClearCache = {},
             onExportLogs = {},
             onRegenerateCert = {},
@@ -1142,7 +1115,6 @@ private fun AccountSignedOutPreview() {
             onLogout = {},
             onTestAnisette = {},
             onSetLogLevel = {},
-            onSimulateRandomErrors = {},
             onClearCache = {},
             onExportLogs = {},
             onRegenerateCert = {},
@@ -1168,7 +1140,6 @@ private fun AccountLoadingPreview() {
             onLogout = {},
             onTestAnisette = {},
             onSetLogLevel = {},
-            onSimulateRandomErrors = {},
             onClearCache = {},
             onExportLogs = {},
             onRegenerateCert = {},

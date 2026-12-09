@@ -81,7 +81,6 @@ import com.example.R
 import com.example.core.ConnectionType
 import com.example.core.Device
 import com.example.core.InstalledApp
-import com.example.ui.components.SideKickErrorState
 import com.example.ui.components.SideKickLoadingState
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.LocalSideKickColors
@@ -124,10 +123,6 @@ fun DispositivoRoute(
         onSetShowSystemApps = viewModel::setShowSystemApps,
         onToggleAppSelection = viewModel::toggleAppSelection,
         onUninstallSelected = viewModel::uninstallSelectedApps,
-        onSimulateConnect = { viewModel.simulateConnect(paired = true, devMode = true) },
-        onSimulateUnpaired = { viewModel.simulateConnect(paired = false, devMode = false) },
-        onSimulateError = viewModel::simulateError,
-        onRetryError = viewModel::clearErrorAndRetry,
         modifier = modifier
     )
 }
@@ -146,23 +141,11 @@ fun DispositivoScreen(
     onDisconnectDevice: (String) -> Unit,
     onToggleDetails: () -> Unit,
     onMarkDevModeEnabled: (String) -> Unit,
-    onSimulateConnect: () -> Unit,
-    onSimulateUnpaired: () -> Unit,
-    onSimulateError: () -> Unit,
-    onRetryError: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     when (uiState) {
         is DeviceUiState.Loading -> SideKickLoadingState(modifier = modifier)
-        is DeviceUiState.Error -> SideKickErrorState(
-            message = uiState.message,
-            onRetry = onRetryError,
-            modifier = modifier
-        )
         is DeviceUiState.Empty -> DispositivoEmptyContent(
-            onSimulateConnect = onSimulateConnect,
-            onSimulateUnpaired = onSimulateUnpaired,
-            onSimulateError = onSimulateError,
             modifier = modifier
         )
         is DeviceUiState.Connected -> DispositivoConnectedContent(
@@ -958,9 +941,6 @@ private fun InfoDetailRow(label: String, value: String, mono: Boolean = false) {
 
 @Composable
 private fun DispositivoEmptyContent(
-    onSimulateConnect: () -> Unit,
-    onSimulateUnpaired: () -> Unit,
-    onSimulateError: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     LazyColumn(
@@ -1030,50 +1010,6 @@ private fun DispositivoEmptyContent(
                         )
                     }
                 }
-
-                Button(
-                    onClick = onSimulateConnect,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .minimumInteractiveComponentSize()
-                        .testTag("simulate_usb_connect_button")
-                ) {
-                    Icon(Icons.Filled.Usb, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(text = stringResource(R.string.device_btn_simulate_usb))
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = onSimulateUnpaired,
-                        modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
-                            .testTag("simulate_unpaired_button")
-                    ) {
-                        Text(
-                            text = stringResource(R.string.device_btn_simulate_unpaired),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = onSimulateError,
-                        modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
-                            .testTag("simulate_usb_error_button")
-                    ) {
-                        Text(
-                            text = stringResource(R.string.device_btn_simulate_error),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
             }
         }
     }
@@ -1125,11 +1061,7 @@ private fun DispositivoConnectedPreview() {
             onPairDevice = {},
             onDisconnectDevice = {},
             onToggleDetails = {},
-            onMarkDevModeEnabled = {},
-            onSimulateConnect = {},
-            onSimulateUnpaired = {},
-            onSimulateError = {},
-            onRetryError = {}
+            onMarkDevModeEnabled = {}
         )
     }
 }
@@ -1144,11 +1076,7 @@ private fun DispositivoEmptyPreview() {
             onPairDevice = {},
             onDisconnectDevice = {},
             onToggleDetails = {},
-            onMarkDevModeEnabled = {},
-            onSimulateConnect = {},
-            onSimulateUnpaired = {},
-            onSimulateError = {},
-            onRetryError = {}
+            onMarkDevModeEnabled = {}
         )
     }
 }
@@ -1163,30 +1091,7 @@ private fun DispositivoLoadingPreview() {
             onPairDevice = {},
             onDisconnectDevice = {},
             onToggleDetails = {},
-            onMarkDevModeEnabled = {},
-            onSimulateConnect = {},
-            onSimulateUnpaired = {},
-            onSimulateError = {},
-            onRetryError = {}
-        )
-    }
-}
-
-@Preview(showBackground = true)
-@Composable
-private fun DispositivoErrorPreview() {
-    SideKickTheme {
-        DispositivoScreen(
-            uiState = DeviceUiState.Error("Errore connessione usbmuxd"),
-            onCopyUdid = {},
-            onPairDevice = {},
-            onDisconnectDevice = {},
-            onToggleDetails = {},
-            onMarkDevModeEnabled = {},
-            onSimulateConnect = {},
-            onSimulateUnpaired = {},
-            onSimulateError = {},
-            onRetryError = {}
+            onMarkDevModeEnabled = {}
         )
     }
 }

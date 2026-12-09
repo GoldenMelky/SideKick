@@ -60,9 +60,6 @@
     <string name="device_empty_step_2_desc">Keep the screen on and unlocked while it is detected.</string>
     <string name="device_empty_step_3_title">3. Tap Trust</string>
     <string name="device_empty_step_3_desc">Confirm \"Trust This Computer\" to generate the pairing file.</string>
-    <string name="device_btn_simulate_usb">Simulate USB connection</string>
-    <string name="device_btn_simulate_unpaired">Simulate not paired</string>
-    <string name="device_btn_simulate_error">Simulate USB error</string>
     <string name="cd_device_empty_illustration">Illustration of an OTG USB cable connected to an iPad</string>
     <string name="cd_copy_udid">Copy UDID</string>
     <string name="cd_expand_info">Expand or collapse device details</string>
@@ -232,7 +229,6 @@
     <string name="account_export_logs">Export diagnostic logs</string>
     <string name="account_regen_cert">Regenerate development certificate</string>
     <string name="account_reset_pairing">Reset pairing files</string>
-    <string name="account_simulate_errors">Simulate random errors (Test mode)</string>
     <string name="account_about_title">About SideKick</string>
     <string name="account_about_version">Version 1.0.0 (UI Preview) • Android Sideloader</string>
     <string name="account_cache_cleared">Cache cleared (%1$d MB freed)</string>

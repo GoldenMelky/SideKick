@@ -8,7 +8,6 @@ import com.example.core.AppleAccount
 import com.example.core.AppleAccountSummary
 import com.example.core.ExportedIdentity
 import com.example.core.ImportedCertificate
-import com.example.core.SimulationControls
 import kotlinx.coroutines.flow.flowOf
 import com.example.core.LogLevel
 import com.example.core.SessionRestoreStatus
@@ -43,7 +42,6 @@ data class AccountUiState(
     val anisetteStatus: AnisetteTestStatus = AnisetteTestStatus.IDLE,
     val anisetteMessage: String? = null,
     val logLevel: LogLevel = LogLevel.INFO,
-    val simulateRandomErrors: Boolean = true,
     val isBusyAdvancedAction: Boolean = false,
     /** M12: registered Apple accounts for the switcher section. */
     val accounts: List<AppleAccountSummary> = emptyList(),
@@ -55,8 +53,7 @@ data class AccountUiState(
 
 class AccountViewModel(
     private val core: SideloadCore,
-    private val appContext: Context,
-    private val sim: SimulationControls? = core as? SimulationControls
+    private val appContext: Context
 ) : ViewModel() {
 
     private val _isLoggingIn = MutableStateFlow(false)
@@ -96,8 +93,6 @@ class AccountViewModel(
             anisetteMessage = ani.third,
             logLevel = logLevel
         )
-    }.combine(sim?.simulateRandomErrors ?: flowOf(false)) { state, simErrors ->
-        state.copy(simulateRandomErrors = simErrors)
     }.combine(_isBusyAdvanced) { state, busy ->
         state.copy(isBusyAdvancedAction = busy)
     }.combine(restoreStatus?.isRestoringSession ?: flowOf(false)) { state, restoring ->
@@ -265,10 +260,6 @@ class AccountViewModel(
 
     fun setLogLevel(level: LogLevel) {
         viewModelScope.launch { core.setLogLevel(level) }
-    }
-
-    fun setSimulateRandomErrors(enabled: Boolean) {
-        sim?.setSimulateRandomErrors(enabled)
     }
 
     fun clearCache() {

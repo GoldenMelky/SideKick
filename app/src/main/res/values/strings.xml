@@ -59,9 +59,6 @@
     <string name="device_empty_step_2_desc">Mantieni lo schermo attivo e sbloccato durante il riconoscimento.</string>
     <string name="device_empty_step_3_title">3. Tocca Autorizza</string>
     <string name="device_empty_step_3_desc">Conferma \"Autorizza questo computer\" per generare il pairing file.</string>
-    <string name="device_btn_simulate_usb">Simula collegamento USB</string>
-    <string name="device_btn_simulate_unpaired">Simula non associato</string>
-    <string name="device_btn_simulate_error">Simula errore USB</string>
     <string name="cd_device_empty_illustration">Illustrazione collegamento cavo USB OTG a iPad</string>
     <string name="cd_copy_udid">Copia UDID</string>
     <string name="cd_expand_info">Espandi o comprimi dettagli dispositivo</string>
@@ -231,7 +228,6 @@
     <string name="account_export_logs">Esporta log diagnostici</string>
     <string name="account_regen_cert">Rigenera certificato sviluppo</string>
     <string name="account_reset_pairing">Ripristina file di associazione</string>
-    <string name="account_simulate_errors">Simula errori casuali (Modalità test)</string>
     <string name="account_about_title">Informazioni su SideKick</string>
     <string name="account_about_version">Versione 1.0.0 (UI Preview) • Android Sideloader</string>
     <string name="account_cache_cleared">Cache svuotata (%1$d MB liberati)</string>

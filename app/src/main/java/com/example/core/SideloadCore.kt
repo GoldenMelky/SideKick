@@ -168,16 +168,6 @@ interface SessionRestoreStatus {
     val isRestoringSession: StateFlow<Boolean>
 }
 
-/**
- * Solo per il Fake: controlli di simulazione per provare la UI.
- * Il core reale NON li implementa; i ViewModel li usano solo se presenti.
- */
-interface SimulationControls {
-    val simulateRandomErrors: StateFlow<Boolean>
-    fun setSimulateRandomErrors(enabled: Boolean)
-    fun simulateUsbConnect(paired: Boolean, devMode: Boolean)
-}
-
 enum class ConnectionType {
     USB,
     WIFI
