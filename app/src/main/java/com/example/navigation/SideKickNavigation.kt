@@ -4,11 +4,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.DownloadForOffline
+import androidx.compose.material.icons.filled.Store
 import androidx.compose.material.icons.filled.TabletMac
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.DownloadForOffline
+import androidx.compose.material.icons.outlined.Store
 import androidx.compose.material.icons.outlined.TabletMac
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -17,6 +19,7 @@ import com.example.R
 object SideKickRoutes {
     const val ROUTE_DISPOSITIVO = "dispositivo"
     const val ROUTE_APP = "app"
+    const val ROUTE_STORE = "store"
     const val ROUTE_INSTALLA = "installa"
     const val ROUTE_WIRELESS = "wireless"
     const val ROUTE_ACCOUNT = "account"
@@ -45,6 +48,13 @@ enum class SideKickTab(
         selectedIcon = Icons.Filled.Apps,
         unselectedIcon = Icons.Outlined.Apps,
         testTag = "nav_tab_app"
+    ),
+    STORE(
+        route = SideKickRoutes.ROUTE_STORE,
+        labelRes = R.string.nav_store,
+        selectedIcon = Icons.Filled.Store,
+        unselectedIcon = Icons.Outlined.Store,
+        testTag = "nav_tab_store"
     ),
     INSTALLA(
         route = SideKickRoutes.ROUTE_INSTALLA,

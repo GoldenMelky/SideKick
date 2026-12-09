@@ -50,11 +50,13 @@ import com.example.ui.screens.AppLibraryRoute
 import com.example.ui.screens.DispositivoRoute
 import com.example.ui.screens.EditIpaRoute
 import com.example.ui.screens.InstallaRoute
+import com.example.ui.screens.StoreRoute
 import com.example.ui.screens.WirelessRoute
 import com.example.viewmodel.AccountViewModel
 import com.example.viewmodel.AppsViewModel
 import com.example.viewmodel.DeviceViewModel
 import com.example.viewmodel.InstallViewModel
+import com.example.viewmodel.StoreViewModel
 import com.example.viewmodel.WirelessViewModel
 import kotlinx.coroutines.launch
 
@@ -82,6 +84,8 @@ fun SideKickApp(
                         WirelessViewModel(core, refreshSettingsStore, appContext) as T
                     modelClass.isAssignableFrom(AccountViewModel::class.java) ->
                         AccountViewModel(core, appContext) as T
+                    modelClass.isAssignableFrom(StoreViewModel::class.java) ->
+                        StoreViewModel(core, appContext) as T
                     else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
                 }
             }
@@ -93,6 +97,7 @@ fun SideKickApp(
     val installViewModel: InstallViewModel = viewModel(factory = factory)
     val wirelessViewModel: WirelessViewModel = viewModel(factory = factory)
     val accountViewModel: AccountViewModel = viewModel(factory = factory)
+    val storeViewModel: StoreViewModel = viewModel(factory = factory)
 
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -205,6 +210,12 @@ fun SideKickApp(
                         composable(SideKickRoutes.ROUTE_DISPOSITIVO) {
                             DispositivoRoute(
                                 viewModel = deviceViewModel,
+                                onShowSnackbar = showSnackbar
+                            )
+                        }
+                        composable(SideKickRoutes.ROUTE_STORE) {
+                            StoreRoute(
+                                viewModel = storeViewModel,
                                 onShowSnackbar = showSnackbar
                             )
                         }
