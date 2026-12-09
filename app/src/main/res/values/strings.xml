@@ -360,6 +360,8 @@
     <string name="vm_err_connection">Connessione fallita</string>
     <string name="vm_err_anisette_test">Test Anisette fallito</string>
     <string name="vm_err_cert_regen">Errore rigenerazione certificato</string>
+    <string name="apps_installed_on_n">Installata su %1$d disp.</string>
+    <string name="apps_installed_devices_title">Dispositivi con l\'app installata</string>
     <string name="apps_removed">App rimossa dalla libreria</string>
     <string name="apps_edits_saved">Modifiche salvate per %1$s</string>
     <string name="apps_params_restored">Parametri originali ripristinati</string>

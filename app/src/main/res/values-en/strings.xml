@@ -360,6 +360,8 @@
     <string name="vm_err_connection">Connection failed</string>
     <string name="vm_err_anisette_test">Anisette test failed</string>
     <string name="vm_err_cert_regen">Certificate regeneration error</string>
+    <string name="apps_installed_on_n">Installed on %1$d devices</string>
+    <string name="apps_installed_devices_title">Devices with the app installed</string>
     <string name="apps_removed">App removed from the library</string>
     <string name="apps_edits_saved">Changes saved for %1$s</string>
     <string name="apps_params_restored">Original parameters restored</string>

@@ -4,6 +4,7 @@ import android.net.Uri
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.Device
 import com.example.core.IpaApp
 import com.example.core.IpaEdits
 import com.example.R
@@ -27,7 +28,9 @@ sealed interface AppsUiState {
         val apps: List<IpaApp>,
         val activeCount: Int,
         val isImporting: Boolean = false,
-        val busyAppId: String? = null
+        val busyAppId: String? = null,
+        /** M11: bundle ID -> names of the devices really having the app. */
+        val installedDevicesByBundle: Map<String, List<String>> = emptyMap()
     ) : AppsUiState
 }
 
@@ -52,8 +55,11 @@ class AppsViewModel(
         core.apps,
         _isImporting,
         _busyAppId,
-        _errorBanner
-    ) { apps, importing, busyId, err ->
+        _errorBanner,
+        combine(core.installedBundles, core.devices) { installed, devices ->
+            installed to devices
+        }
+    ) { apps, importing, busyId, err, installedPair ->
         when {
             err != null -> AppsUiState.Error(err)
             apps.isEmpty() -> AppsUiState.Empty
@@ -61,7 +67,11 @@ class AppsViewModel(
                 apps = apps,
                 activeCount = apps.count { it.isActive },
                 isImporting = importing,
-                busyAppId = busyId
+                busyAppId = busyId,
+                installedDevicesByBundle = installedDeviceNames(
+                    installedPair.first,
+                    installedPair.second
+                )
             )
         }
     }.stateIn(
@@ -69,6 +79,24 @@ class AppsViewModel(
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = AppsUiState.Loading
     )
+
+    /**
+     * M11: maps the core's per-device cache (UDID -> bundle IDs) to
+     * bundle ID -> device display names, for the library badges.
+     */
+    private fun installedDeviceNames(
+        installed: Map<String, Set<String>>,
+        devices: List<Device>
+    ): Map<String, List<String>> {
+        val result = mutableMapOf<String, MutableList<String>>()
+        for ((udid, bundles) in installed) {
+            val device = devices.firstOrNull { it.udid == udid || it.id == udid } ?: continue
+            for (bundle in bundles) {
+                result.getOrPut(bundle) { mutableListOf() }.add(device.name)
+            }
+        }
+        return result
+    }
 
     fun dismissLimitDialog() {
         _showActiveLimitDialog.value = false

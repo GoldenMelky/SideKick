@@ -262,6 +262,7 @@ fun AppLibraryScreen(
                                         IpaAppCard(
                                             app = app,
                                             isBusy = uiState.busyAppId == app.id,
+                                            installedDeviceNames = uiState.installedDevicesByBundle[app.bundleId].orEmpty(),
                                             onToggleActive = { onToggleActive(app.id, it) },
                                             onEdit = { onEdit(app.id) },
                                             onSign = { onSign(app.id) },
@@ -284,6 +285,7 @@ fun AppLibraryScreen(
                                         IpaAppCard(
                                             app = app,
                                             isBusy = uiState.busyAppId == app.id,
+                                            installedDeviceNames = uiState.installedDevicesByBundle[app.bundleId].orEmpty(),
                                             onToggleActive = { onToggleActive(app.id, it) },
                                             onEdit = { onEdit(app.id) },
                                             onSign = { onSign(app.id) },
@@ -306,6 +308,7 @@ fun AppLibraryScreen(
 private fun IpaAppCard(
     app: IpaApp,
     isBusy: Boolean,
+    installedDeviceNames: List<String>,
     onToggleActive: (Boolean) -> Unit,
     onEdit: () -> Unit,
     onSign: () -> Unit,
@@ -315,6 +318,8 @@ private fun IpaAppCard(
 ) {
     val ext = LocalSideKickColors.current
     var menuExpanded by remember { mutableStateOf(false) }
+    // M11: detail dialog for the real per-device "installed" state.
+    var showInstalledDevices by remember { mutableStateOf(false) }
 
     val (badgeText, badgeColor) = when (app.status) {
         AppStatus.UNSIGNED -> stringResource(R.string.apps_status_unsigned) to MaterialTheme.colorScheme.onSurfaceVariant
@@ -381,6 +386,23 @@ private fun IpaAppCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    // M11: real "installed on N devices" state, tap for detail.
+                    if (installedDeviceNames.isNotEmpty()) {
+                        TextButton(
+                            onClick = { showInstalledDevices = true },
+                            contentPadding = PaddingValues(0.dp),
+                            modifier = Modifier.testTag("app_installed_on_${app.id}")
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    R.string.apps_installed_on_n,
+                                    installedDeviceNames.size
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ext.success
+                            )
+                        }
+                    }
                 }
 
                 ExpiryProgressRing(
@@ -502,6 +524,33 @@ private fun IpaAppCard(
                 }
             }
         }
+    }
+
+    // M11: detail of the devices really having this app installed.
+    if (showInstalledDevices) {
+        AlertDialog(
+            onDismissRequest = { showInstalledDevices = false },
+            title = { Text(stringResource(R.string.apps_installed_devices_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    installedDeviceNames.forEach { name ->
+                        Text(
+                            text = "• $name",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { showInstalledDevices = false },
+                    modifier = Modifier.testTag("close_installed_devices_button")
+                ) {
+                    Text(stringResource(R.string.action_close))
+                }
+            }
+        )
     }
 }
 
