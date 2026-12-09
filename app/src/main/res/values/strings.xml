@@ -256,6 +256,12 @@
     <string name="core_err_ipa_invalid">Il file IPA non è valido o è danneggiato.</string>
     <string name="core_err_ipa_icon_unsupported">L\'icona di questa app è compilata in Assets.car: la sostituzione dell\'icona non è supportata. Puoi salvare le altre modifiche senza cambiare icona.</string>
     <string name="core_err_invalid_argument">Valore non valido: controlla i dati inseriti (per esempio l\'indirizzo IP del dispositivo).</string>
+    <string name="core_err_read_cert_file">Impossibile leggere il file del certificato.</string>
+    <string name="core_err_cert_bad_file">File non valido o password errata (atteso .p12/.pfx o catena PEM).</string>
+    <string name="core_err_cert_expired">Il certificato è scaduto o non ancora valido.</string>
+    <string name="core_err_cert_no_cert">Nessun certificato trovato nel file.</string>
+    <string name="core_err_cert_duplicate">Certificato già presente nella libreria.</string>
+    <string name="core_err_cert_not_found">Certificato non trovato (già rimosso?).</string>
     <string name="core_err_internal">Errore interno del core: consulta i log per i dettagli.</string>
     <string name="core_err_internal_retry">Errore interno del core. Riprova.</string>
     <string name="core_err_device_not_connected">Dispositivo non connesso</string>

@@ -684,6 +684,16 @@ class FakeSideloadCore : SideloadCore, SimulationControls {
 
     override suspend fun selectAccount(email: String): Result<Unit> = Result.success(Unit)
 
+    // M12c: empty certificate library in the Fake. Removed in M16.
+    override val importedCertificates: StateFlow<List<ImportedCertificate>> =
+        MutableStateFlow(emptyList())
+
+    override suspend fun importCertificate(uri: Uri, password: String): Result<ImportedCertificate> =
+        Result.failure(IllegalStateException("Non implementato nel Fake"))
+
+    override suspend fun deleteImportedCertificate(id: String): Result<Unit> =
+        Result.failure(IllegalStateException("Non implementato nel Fake"))
+
     override suspend fun setDeviceAutoRefresh(deviceId: String, enabled: Boolean): Result<Unit> {
         _devices.update { list ->
             list.map { if (it.id == deviceId) it.copy(autoRefreshEnabled = enabled) else it }

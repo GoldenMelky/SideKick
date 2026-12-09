@@ -256,6 +256,12 @@
     <string name="core_err_ipa_invalid">The IPA file is invalid or corrupted.</string>
     <string name="core_err_ipa_icon_unsupported">This app\'s icon is compiled into Assets.car: replacing the icon is not supported. You can save the other changes without changing the icon.</string>
     <string name="core_err_invalid_argument">Invalid value: check the data you entered (for example the device IP address).</string>
+    <string name="core_err_read_cert_file">Unable to read the certificate file.</string>
+    <string name="core_err_cert_bad_file">Invalid file or wrong password (expected .p12/.pfx or a PEM chain).</string>
+    <string name="core_err_cert_expired">The certificate is expired or not yet valid.</string>
+    <string name="core_err_cert_no_cert">No certificate found in the file.</string>
+    <string name="core_err_cert_duplicate">Certificate already in the library.</string>
+    <string name="core_err_cert_not_found">Certificate not found (already removed?).</string>
     <string name="core_err_internal">Internal core error: check the logs for details.</string>
     <string name="core_err_internal_retry">Internal core error. Retry.</string>
     <string name="core_err_device_not_connected">Device not connected</string>

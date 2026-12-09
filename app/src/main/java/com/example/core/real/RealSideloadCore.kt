@@ -10,6 +10,7 @@ import android.graphics.BitmapFactory
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.net.Uri
+import android.util.Base64
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
@@ -21,6 +22,7 @@ import com.example.R
 import com.example.background.RefreshSettingsStore
 import com.example.core.AccountType
 import com.example.core.AppleAccountSummary
+import com.example.core.ImportedCertificate
 import com.example.core.AppleAccount
 import com.example.core.AppStatus
 import com.example.core.ConnectionType
@@ -219,6 +221,13 @@ class RealSideloadCore(
     private val _accounts = MutableStateFlow<List<AppleAccountSummary>>(emptyList())
     override val accounts: StateFlow<List<AppleAccountSummary>> = _accounts.asStateFlow()
 
+    // M12c: imported-certificate library. Index JSON (metadata only) plus
+    // the encrypted payloads in the Keystore vault (imported/<id>/...).
+    private val importedCertsFile: File = File(appContext.filesDir, "imported_certs.json")
+    private val _importedCertificates = MutableStateFlow<List<ImportedCertificate>>(emptyList())
+    override val importedCertificates: StateFlow<List<ImportedCertificate>> =
+        _importedCertificates.asStateFlow()
+
     private val _renewalHistory = MutableStateFlow<List<RenewalHistoryItem>>(emptyList())
     override val renewalHistory: StateFlow<List<RenewalHistoryItem>> = _renewalHistory.asStateFlow()
 
@@ -279,6 +288,7 @@ class RealSideloadCore(
         loadDevicePrefs()
         loadInstalledCache()
         loadAccountRegistry()
+        loadImportedCertificates()
 
         // Bootstrap (background, never crashes the app): the smoke test
         // proves the native library loads and the FFI pipeline works, then
@@ -956,6 +966,176 @@ class RealSideloadCore(
                 publishAccounts()
             }
         }
+
+    // ---- M12c: certificate library ----
+
+    /** One index entry of the imported-certificate library (no secrets). */
+    private data class CertRecord(
+        val id: String,
+        val label: String,
+        val notAfterMs: Long,
+        val addedAtMs: Long,
+        val hasPrivateKey: Boolean,
+        val fingerprint: String,
+        val isPkcs12: Boolean
+    )
+
+    private val certRecords = mutableListOf<CertRecord>()
+
+    /** Vault key holding the encrypted payload of a certificate record. */
+    private fun certVaultKey(rec: CertRecord): String =
+        "imported/${rec.id}/" + if (rec.isPkcs12) "pkcs12" else "chain"
+
+    override suspend fun importCertificate(uri: Uri, password: String): Result<ImportedCertificate> =
+        withContext(Dispatchers.IO) {
+            val bytes = try {
+                appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            } catch (t: Throwable) {
+                Log.w(TAG, "lettura file certificato fallita", t)
+                null
+            } ?: return@withContext failure(str(R.string.core_err_read_cert_file))
+
+            val name = runCatching { uri.lastPathSegment.orEmpty() }.getOrDefault("")
+            val ext = name.substringAfterLast('.', "").lowercase()
+            val parsed = try {
+                when (ext) {
+                    "p12", "pfx" -> CertImport.parsePkcs12(bytes, password.toCharArray())
+                    "pem", "cer", "crt", "der" -> CertImport.parsePemChain(bytes)
+                    else -> throw CertImport.CertImportException(CertImport.Reason.NO_CERT)
+                }
+            } catch (e: CertImport.CertImportException) {
+                return@withContext failure(
+                    str(
+                        when (e.reason) {
+                            CertImport.Reason.BAD_FILE -> R.string.core_err_cert_bad_file
+                            CertImport.Reason.EXPIRED -> R.string.core_err_cert_expired
+                            CertImport.Reason.NO_CERT -> R.string.core_err_cert_no_cert
+                        }
+                    )
+                )
+            }
+
+            // Captured from inside the synchronized block for the result.
+            var importedRec: CertRecord? = null
+            synchronized(certRecords) {
+                if (certRecords.any { it.fingerprint == parsed.fingerprintSha256 }) {
+                    return@withContext failure(str(R.string.core_err_cert_duplicate))
+                }
+                // Encrypted payload first: an index entry without its
+                // payload would be a broken library entry.
+                val stored = vaultStore.vaultWrite(
+                    "imported/${parsed.id}/" + if (parsed.isPkcs12) "pkcs12" else "chain",
+                    Base64.encodeToString(parsed.payload, Base64.NO_WRAP)
+                )
+                if (!stored) {
+                    return@withContext failure(str(R.string.core_err_internal))
+                }
+                val rec = CertRecord(
+                    id = parsed.id,
+                    label = parsed.label,
+                    notAfterMs = parsed.notAfterMs,
+                    addedAtMs = System.currentTimeMillis(),
+                    hasPrivateKey = parsed.hasPrivateKey,
+                    fingerprint = parsed.fingerprintSha256,
+                    isPkcs12 = parsed.isPkcs12
+                )
+                certRecords.add(rec)
+                persistCertIndex()
+                importedRec = rec
+            }
+            publishImportedCertificates()
+            Log.i(TAG, "certificato importato: id=${parsed.id} label=${parsed.label}")
+            Result.success(importedRec!!.toImportedCertificate())
+        }
+
+    override suspend fun deleteImportedCertificate(id: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            val rec = synchronized(certRecords) {
+                val found = certRecords.firstOrNull { it.id == id }
+                if (found != null) {
+                    certRecords.removeAll { it.id == id }
+                    persistCertIndex()
+                }
+                found
+            } ?: return@withContext failure(str(R.string.core_err_cert_not_found))
+            // Empty value = delete, per the vault convention.
+            runCatching { vaultStore.vaultWrite(certVaultKey(rec), "") }
+            publishImportedCertificates()
+            Log.i(TAG, "certificato rimosso: id=$id")
+            Result.success(Unit)
+        }
+
+    private fun CertRecord.toImportedCertificate() = ImportedCertificate(
+        id = id,
+        label = label,
+        notAfterMs = notAfterMs,
+        hasPrivateKey = hasPrivateKey,
+        addedAtMs = addedAtMs
+    )
+
+    private fun publishImportedCertificates() {
+        _importedCertificates.value = synchronized(certRecords) {
+            certRecords.map { it.toImportedCertificate() }
+        }
+    }
+
+    /** Loads imported_certs.json; a corrupt file is preserved (same policy). */
+    private fun loadImportedCertificates() {
+        try {
+            if (!importedCertsFile.isFile) return
+            val arr = JSONObject(importedCertsFile.readText()).optJSONArray("certificates")
+                ?: return
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id")
+                if (id.isEmpty()) continue
+                certRecords.add(
+                    CertRecord(
+                        id = id,
+                        label = obj.optString("label"),
+                        notAfterMs = obj.optLong("notAfterMs"),
+                        addedAtMs = obj.optLong("addedAtMs"),
+                        hasPrivateKey = obj.optBoolean("hasPrivateKey"),
+                        fingerprint = obj.optString("fingerprint"),
+                        isPkcs12 = obj.optBoolean("isPkcs12")
+                    )
+                )
+            }
+            publishImportedCertificates()
+        } catch (t: Throwable) {
+            Log.e(TAG, "lettura imported_certs fallita (file conservato)", t)
+            runCatching {
+                importedCertsFile.renameTo(File(appContext.filesDir, "imported_certs.json.corrupt"))
+            }
+        }
+    }
+
+    /** Persists the certificate index atomically; metadata only, no secrets. */
+    private fun persistCertIndex() {
+        try {
+            val arr = JSONArray()
+            for (rec in certRecords) {
+                arr.put(
+                    JSONObject()
+                        .put("id", rec.id)
+                        .put("label", rec.label)
+                        .put("notAfterMs", rec.notAfterMs)
+                        .put("addedAtMs", rec.addedAtMs)
+                        .put("hasPrivateKey", rec.hasPrivateKey)
+                        .put("fingerprint", rec.fingerprint)
+                        .put("isPkcs12", rec.isPkcs12)
+                )
+            }
+            val document = JSONObject()
+                .put("version", IMPORTED_CERTS_VERSION)
+                .put("certificates", arr)
+            val tmp = File(appContext.filesDir, "imported_certs.json.tmp")
+            tmp.writeText(document.toString())
+            replaceFile(tmp, importedCertsFile)
+        } catch (t: Throwable) {
+            Log.e(TAG, "salvataggio imported_certs fallito", t)
+        }
+    }
 
     /** Loads accounts.json; a corrupt file is preserved (same policy). */
     private fun loadAccountRegistry() {
@@ -2562,6 +2742,9 @@ class RealSideloadCore(
 
         /** Schema version of accounts.json (M12). */
         const val ACCOUNTS_REGISTRY_VERSION = 1
+
+        /** Schema version of imported_certs.json (M12c). */
+        const val IMPORTED_CERTS_VERSION = 1
 
         /** Schema version of wireless_devices.json. */
         const val WIRELESS_REGISTRY_VERSION = 1

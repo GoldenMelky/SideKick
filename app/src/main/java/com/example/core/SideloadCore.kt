@@ -87,6 +87,21 @@ interface SideloadCore {
      */
     suspend fun selectAccount(email: String): Result<Unit>
 
+    // ---- M12c: libreria certificati ----
+    /** Certificati di firma importati dall'utente (M12c). */
+    val importedCertificates: StateFlow<List<ImportedCertificate>>
+
+    /**
+     * Importa un certificato: .p12/.pfx (certificato + chiave privata,
+     * protetti da [password]) oppure catena PEM/DER (.pem/.cer/.crt,
+     * solo certificati). Validato (scadenza, duplicati); il materiale
+     * resta cifrato nel vault Keystore.
+     */
+    suspend fun importCertificate(uri: Uri, password: String): Result<ImportedCertificate>
+
+    /** Rimuove un certificato importato (voce dell'indice + materiale cifrato). */
+    suspend fun deleteImportedCertificate(id: String): Result<Unit>
+
     // ---- v2: libreria IPA ----
     suspend fun signOnlyApp(appId: String): Result<IpaApp>
     suspend fun deleteApp(appId: String): Result<Unit>
@@ -226,6 +241,15 @@ data class IpaApp(
     val enableFileSharing: Boolean = false,
     val forceDebugMode: Boolean = false,
     val extraEntitlements: String = ""
+)
+
+/** A user-imported signing certificate (M12c); never contains key material. */
+data class ImportedCertificate(
+    val id: String,
+    val label: String,
+    val notAfterMs: Long,
+    val hasPrivateKey: Boolean,
+    val addedAtMs: Long
 )
 
 /** Summary of a registered Apple account (M12); never contains secrets. */
