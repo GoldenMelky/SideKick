@@ -371,7 +371,9 @@ dictionary AppleAccountInfo {
     /// Expiry date of the active certificate (ISO-8601 UTC); empty
     /// string when no certificate exists yet.
     string certificate_expiry_date;
-    /// App IDs registered this week (free-account quota: 10/week).
+    /// App IDs consumed in the current 7-day window, derived from
+    /// Apple's `availableQuantity` (only NEW app ids count; reused ones
+    /// don't). Falls back to the portal total when Apple reports nothing.
     u32 weekly_app_ids_used;
     /// Weekly App ID quota for free accounts (pinned at 10).
     u32 weekly_app_ids_max;

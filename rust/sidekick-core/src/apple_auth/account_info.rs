@@ -187,7 +187,20 @@ pub async fn enrich(account: &mut AppleAccount) -> Result<AppleAccountInfo, Repo
     let app_ids = session
         .list_app_ids(&team, None::<DeveloperDeviceType>)
         .await?;
-    let weekly_app_ids_used = u32::try_from(app_ids.app_ids.len()).unwrap_or(u32::MAX);
+    // M9: prefer Apple's own `availableQuantity` — the remaining allowance
+    // for the CURRENT 7-day window (it only drops when a NEW App ID is
+    // actually created; reused ids don't consume it, and Apple resets the
+    // window itself). The old len()-based count was the TOTAL number of
+    // App IDs on the portal, which over-counts; kept only as a fallback
+    // when Apple reports nothing.
+    let max = u64::from(FREE_WEEKLY_APP_ID_MAX);
+    let weekly_app_ids_used: u32 = match app_ids.available_quantity {
+        Some(avail) if avail >= 0 => {
+            let avail = (avail as u64).min(max);
+            (max - avail) as u32
+        }
+        _ => u32::try_from(app_ids.app_ids.len()).unwrap_or(u32::MAX),
+    };
 
     // Development certificate expiry (iOS platform).
     let certs = session
