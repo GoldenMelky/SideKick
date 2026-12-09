@@ -12,6 +12,8 @@ milestone: riepilogo.
 
 - **M8 (Dispositivo → App installate)**: connetti un iPad via USB (il Wi-Fi è bloccato dal bug lockdown), apri la schermata Dispositivo: l'elenco app si carica; attiva "Mostra sistema" e verifica che compariscano le app di sistema; seleziona 1-2 app tue → Disinstalla → conferma → l'app sparisce dall'iPad e dalla lista. Verifica anche il caso offline (dispositivo scollegato nel mezzo → errore in italiano).
 - **M8 — decisione da confermare**: lo "spazio per app" non è fatto (nessuna API pubblica nei crate usati). Opzioni: (a) lasciarlo stare, (b) calcolare sommando i file del container via AFC (lento con app grosse), (c) investigare servizi privati. Quale preferisci?
+- **M9 — scelta fatta (diversa dal piano, ma più solida)**: invece di far conteggiare a Rust "nuovo vs riusato" con reset settimanale locale, leggo `availableQuantity` che Apple stesso riporta nella lista App ID: cala solo quando viene creato un App ID *nuovo*, e Apple azzera la finestra ogni 7 giorni. Vantaggi: nessun conteggio locale da persistere, e intercetta anche gli App ID creati da Xcode o dal portale web. Il contatore totale del portale resta solo come fallback.
+- **M9 (Conto → quota App ID)**: installa un'IPA mai installata prima → il contatore in schermata Account aumenta di 1 (in background, dopo l'installazione). Poi reinstalla la stessa app (stesso bundle id) → il contatore NON deve aumentare (App ID riusato). Se possibile verifica dopo ~7 giorni che si azzeri da solo.
 
 ## Note prese al 2026-12-09 (conferme utente)
 
