@@ -135,6 +135,32 @@ interface SideloadCore {
      */
     suspend fun downloadStoreApp(app: StoreApp): Result<IpaApp>
 
+    // ---- M14: sorgenti di certificati enterprise remoti ----
+    /** Sorgenti di certificati remoti registrate dall'utente (metadati soli). */
+    val certificateSources: StateFlow<List<StoreSource>>
+
+    /**
+     * Aggiunge una sorgente (repo GitHub o indice JSON); `name` vuoto = usa
+     * l'URL. URL duplicato rifiutato. Nessuna sorgente predefinita.
+     */
+    suspend fun addCertificateSource(name: String, url: String): Result<StoreSource>
+
+    /** Rimuove una sorgente (la libreria dei certificati importati non viene toccata). */
+    suspend fun removeCertificateSource(id: String): Result<Unit>
+
+    /**
+     * Elenca i certificati pubblicati dalla sorgente: repo GitHub (tree
+     * API) o indice JSON lenient. Le password non fanno mai parte dell'elenco.
+     */
+    suspend fun refreshCertificateSource(id: String): Result<List<RemoteCertificate>>
+
+    /**
+     * Scarica il p12 (e la password, se la sorgente la dichiara via URL),
+     * verifica lo sha256 (se dichiarato) e lo importa nella libreria M12c.
+     * Il file temporaneo con la chiave privata viene sempre eliminato.
+     */
+    suspend fun importRemoteCertificate(certificate: RemoteCertificate): Result<ImportedCertificate>
+
     /**
      * M15: esporta l'identità di firma Apple dell'account attivo come
      * PKCS#12 (p12 + password = machine id), per l'import in AltStore /
@@ -370,6 +396,22 @@ data class StoreApp(
     val downloadUrl: String,
     val sha256: String,
     val sizeBytes: Long
+)
+
+/**
+ * M14: un certificato enterprise pubblicato da una sorgente remota. La
+ * password del p12 non fa mai parte del modello: viene scaricata
+ * (transientemente) all'import dall'URL dichiarato dalla sorgente.
+ * `sha256` può essere vuoto e `notAfterMs` 0 quando la sorgente non li
+ * dichiara. `id` è deterministico (stabile tra i refresh della sorgente).
+ */
+data class RemoteCertificate(
+    val id: String,
+    val label: String,
+    val downloadUrl: String,
+    val passwordUrl: String,
+    val sha256: String,
+    val notAfterMs: Long
 )
 
 /**

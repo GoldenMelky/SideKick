@@ -28,6 +28,7 @@ import com.example.core.AppStatus
 import com.example.core.ConnectionType
 import com.example.core.Device
 import com.example.core.ExportedIdentity
+import com.example.core.RemoteCertificate
 import com.example.core.IpaApp
 import com.example.core.IpaEdits
 import com.example.core.InstallStage
@@ -251,6 +252,11 @@ class RealSideloadCore(
     private val _storeSources = MutableStateFlow<List<StoreSource>>(emptyList())
     override val storeSources: StateFlow<List<StoreSource>> = _storeSources.asStateFlow()
 
+    // M14: remote enterprise certificate sources registry (metadata only).
+    private val certificateSourcesFile = File(appContext.filesDir, "certificate_sources.json")
+    private val _certificateSources = MutableStateFlow<List<StoreSource>>(emptyList())
+    override val certificateSources: StateFlow<List<StoreSource>> = _certificateSources.asStateFlow()
+
     private val _renewalHistory = MutableStateFlow<List<RenewalHistoryItem>>(emptyList())
     override val renewalHistory: StateFlow<List<RenewalHistoryItem>> = _renewalHistory.asStateFlow()
 
@@ -320,6 +326,7 @@ class RealSideloadCore(
             persistAccountRegistry()
         }
         loadStoreSources()
+        loadCertificateSources()
 
         // Bootstrap (background, never crashes the app): the smoke test
         // proves the native library loads and the FFI pipeline works, then
@@ -1323,6 +1330,183 @@ class RealSideloadCore(
                 failure(str(R.string.core_err_store_download))
             }
         }
+
+    // ---- M14: remote enterprise certificate sources ----
+
+    /** Loads the M14 source registry. A corrupt file is ignored (empty list). */
+    private fun loadCertificateSources() {
+        val file = certificateSourcesFile
+        if (!file.isFile) return
+        try {
+            val arr = JSONObject(file.readText()).optJSONArray("sources") ?: JSONArray()
+            val loaded = ArrayList<StoreSource>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id")
+                val url = obj.optString("url")
+                if (id.isBlank() || url.isBlank()) continue
+                loaded += StoreSource(id = id, name = obj.optString("name"), url = url)
+            }
+            _certificateSources.value = loaded
+        } catch (t: Throwable) {
+            Log.w(TAG, "certificate_sources.json corrotto; ignorato")
+        }
+    }
+
+    /** Persists the M14 source registry atomically (tmp + rename). */
+    private fun persistCertificateSources() {
+        val arr = JSONArray()
+        _certificateSources.value.forEach { src ->
+            arr.put(JSONObject().put("id", src.id).put("name", src.name).put("url", src.url))
+        }
+        val doc = JSONObject().put("version", 1).put("sources", arr)
+        val tmp = File(certificateSourcesFile.parentFile, "certificate_sources.json.tmp")
+        try {
+            tmp.writeText(doc.toString(2))
+            if (!tmp.renameTo(certificateSourcesFile)) {
+                Log.w(TAG, "persist certificate sources: rename fallito")
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "persist certificate sources fallito", t)
+        }
+    }
+
+    override suspend fun addCertificateSource(name: String, url: String): Result<StoreSource> =
+        withContext(Dispatchers.IO) {
+            val trimmedUrl = url.trim()
+            if (!trimmedUrl.startsWith("http://", ignoreCase = true) &&
+                !trimmedUrl.startsWith("https://", ignoreCase = true)
+            ) {
+                return@withContext failure(str(R.string.core_err_store_url_invalid))
+            }
+            if (_certificateSources.value.any { it.url.equals(trimmedUrl, ignoreCase = true) }) {
+                return@withContext failure(str(R.string.core_err_store_duplicate))
+            }
+            val source = StoreSource(
+                id = "certsrc-" + UUID.randomUUID().toString().replace("-", "").take(10),
+                name = name.trim().ifEmpty { trimmedUrl },
+                url = trimmedUrl
+            )
+            _certificateSources.value = _certificateSources.value + source
+            persistCertificateSources()
+            Result.success(source)
+        }
+
+    override suspend fun removeCertificateSource(id: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            _certificateSources.value = _certificateSources.value.filterNot { it.id == id }
+            persistCertificateSources()
+            Result.success(Unit)
+        }
+
+    override suspend fun refreshCertificateSource(id: String): Result<List<RemoteCertificate>> =
+        withContext(Dispatchers.IO) {
+            val source = _certificateSources.value.firstOrNull { it.id == id }
+                ?: return@withContext failure(str(R.string.core_err_store_not_found))
+            // GitHub repo URLs are listed through the tree API; any other
+            // URL is treated as a plain community JSON index (M13 style).
+            val repo = githubRepoFromUrl(source.url)
+            val body = try {
+                if (repo != null) {
+                    httpGetString(
+                        "https://api.github.com/repos/${repo.first}/${repo.second}/git/trees/HEAD?recursive=1"
+                    )
+                } else {
+                    httpGetString(source.url)
+                }
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                Log.w(TAG, "fetch sorgente certificati fallito (${t.javaClass.simpleName})")
+                return@withContext failure(str(R.string.core_err_store_fetch))
+            }
+            val parsed = try {
+                if (repo != null) {
+                    CertSourceIndex.parseGithubTree(body, repo.first, repo.second)
+                } else {
+                    CertSourceIndex.parse(body)
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "indice certificati non riconosciuto")
+                return@withContext failure(str(R.string.core_err_store_index_bad))
+            }
+            Result.success(
+                parsed.map {
+                    RemoteCertificate(
+                        id = it.id,
+                        label = it.label,
+                        downloadUrl = it.downloadUrl,
+                        passwordUrl = it.passwordUrl,
+                        sha256 = it.sha256,
+                        notAfterMs = it.notAfterMs
+                    )
+                }
+            )
+        }
+
+    override suspend fun importRemoteCertificate(certificate: RemoteCertificate): Result<ImportedCertificate> =
+        withContext(Dispatchers.IO) {
+            if (!certificate.downloadUrl.startsWith("http://", ignoreCase = true) &&
+                !certificate.downloadUrl.startsWith("https://", ignoreCase = true)
+            ) {
+                return@withContext failure(str(R.string.core_err_store_url_invalid))
+            }
+            // The staged p12 holds a private key: it lives only for the
+            // duration of the import and is deleted in the finally block.
+            val staged = File(
+                appContext.cacheDir,
+                "remote_cert_${Math.abs(certificate.id.hashCode())}.p12"
+            )
+            try {
+                val computedSha = try {
+                    httpDownloadTo(certificate.downloadUrl, staged)
+                } catch (t: Throwable) {
+                    if (t is CancellationException) throw t
+                    Log.w(TAG, "download p12 remoto fallito (${t.javaClass.simpleName})")
+                    return@withContext failure(str(R.string.core_err_store_download))
+                }
+                if (certificate.sha256.isNotBlank() &&
+                    !computedSha.equals(certificate.sha256.trim(), ignoreCase = true)
+                ) {
+                    return@withContext failure(str(R.string.core_err_store_checksum_mismatch))
+                }
+                // The password travels transiently from the source URL:
+                // never logged, never persisted (empty when undeclared).
+                val password = if (certificate.passwordUrl.isNotBlank()) {
+                    try {
+                        httpGetString(certificate.passwordUrl).trim()
+                    } catch (t: Throwable) {
+                        if (t is CancellationException) throw t
+                        Log.w(TAG, "download password remota fallito (${t.javaClass.simpleName})")
+                        return@withContext failure(str(R.string.core_err_cert_password_fetch))
+                    }
+                } else {
+                    ""
+                }
+                val result = importCertificate(Uri.fromFile(staged), password)
+                result.onSuccess { Log.i(TAG, "certificato enterprise remoto importato: ${it.label}") }
+                result
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                Log.e(TAG, "import certificato remoto fallito", t)
+                failure(str(R.string.core_err_store_download))
+            } finally {
+                runCatching { staged.delete() }
+            }
+        }
+
+    /**
+     * M14: extracts owner/repo from a github.com URL (the source is then
+     * listed through the GitHub tree API); null for any other URL, which
+     * is treated as a plain JSON index.
+     */
+    private fun githubRepoFromUrl(url: String): Pair<String, String>? {
+        val match = Regex("^https?://(?:www\\.)?github\\.com/([^/]+)/([^/#?]+)")
+            .find(url.trim())
+            ?: return null
+        val owner = match.groupValues[1]
+        val repo = match.groupValues[2].removeSuffix(".git")
+        return if (owner.isNotBlank() && repo.isNotBlank()) owner to repo else null
+    }
 
     /** M13: GET with timeouts; returns the body as UTF-8. Throws IOException. */
     private fun httpGetString(url: String): String {
