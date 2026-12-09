@@ -204,6 +204,21 @@ dictionary DeviceInfo {
 /// The underlying USB file descriptor is owned by the Kotlin side: the
 /// `UsbDeviceConnection` must outlive this handle and be closed only
 /// after `close()`.
+/// M8: an app installed on the device, as reported by `installation_proxy`.
+/// `display_name`/`version`/`application_type` are best effort and may be
+/// empty when the device does not report them (the UI falls back to the
+/// bundle id).
+dictionary InstalledApp {
+    /// Bundle identifier, e.g. "com.example.MyApp".
+    string bundle_id;
+    /// Human-readable name; falls back to the bundle id when unknown.
+    string display_name;
+    /// Short version string when reported, else empty.
+    string version;
+    /// "User"/"System"/"Hosted"... when reported, else empty.
+    string application_type;
+};
+
 interface DeviceHandle {
     /// Reads the full device info. Restores a stored pairing session when
     /// a valid pairing record exists for this UDID.
@@ -260,6 +275,19 @@ interface DeviceHandle {
     /// interfaces implement `AutoCloseable`, whose generated `close()`
     /// (object destruction) would conflict with a UDL method of the same
     /// name — Kotlin refuses to compile the two `close()` overloads.
+    /// M8: lists the apps installed on this device (`installation_proxy`
+    /// Lookup). `user_only` filters to user-installed apps; `false` returns
+    /// everything (system apps included). Blocking: call off the main
+    /// thread. Requires a paired session.
+    [Throws=SidekickError]
+    sequence<InstalledApp> list_installed_apps(boolean user_only);
+
+    /// M8: uninstalls the app with the given bundle id from this device
+    /// (`installation_proxy` Uninstall). Container/data is not removed.
+    /// Blocking: call off the main thread. Requires a paired session.
+    [Throws=SidekickError]
+    void uninstall_app(string bundle_id);
+
     void shutdown();
 };
 

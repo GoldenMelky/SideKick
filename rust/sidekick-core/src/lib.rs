@@ -22,7 +22,7 @@ use sidekick_usbmux::UsbEndpoints;
 
 // Re-export the FFI types at the crate root: the UniFFI scaffolding (included
 // above) references `DeviceInfo`, `DeviceHandle` and `SidekickError` by name.
-pub use crate::device::{DeviceInfo, DeviceHandle};
+pub use crate::device::{DeviceInfo, DeviceHandle, InstalledApp};
 pub use crate::errors::SidekickError;
 
 // Apple auth surface (M2): the scaffolding references `AppleAccountInfo` and

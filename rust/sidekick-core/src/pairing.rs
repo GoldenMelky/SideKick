@@ -138,7 +138,7 @@ pub fn save(dir: &Path, udid: &str, pf: &PairingFile) -> io::Result<()> {
             let cipher_b64 = bridge
                 .encrypt(B64.encode(&bytes), udid.to_string())
                 .ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::Other, "crypto bridge refused encrypt")
+                    io::Error::other("crypto bridge refused encrypt")
                 })?;
             let cipher = B64
                 .decode(cipher_b64.as_bytes())

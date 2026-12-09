@@ -13,8 +13,9 @@ use std::time::Duration;
 
 use idevice::pairing_file::PairingFile;
 use idevice::services::amfi::AmfiClient;
+use idevice::services::installation_proxy::InstallationProxyClient;
 use idevice::services::lockdown::LockdownClient;
-use idevice::{Idevice, ReadWrite};
+use idevice::{Idevice, IdeviceService, ReadWrite};
 use sidekick_usbmux::{MuxDevice, MuxHandle, UsbEndpoints};
 use tokio::io::AsyncWriteExt;
 
@@ -128,6 +129,18 @@ pub struct DeviceInfo {
 /// FFI handle for a connected iOS device (declared in `sidekick.udl`).
 /// All methods block the calling thread: Kotlin calls them from
 /// `Dispatchers.IO`, never the main thread.
+/// M8: an app installed on the device, as reported by the device's
+/// `installation_proxy` service. `display_name`/`version`/`application_type`
+/// are best effort: installd does not report them on every iOS version, so
+/// they may be empty (the UI falls back to the bundle id).
+pub struct InstalledApp {
+    pub bundle_id: String,
+    pub display_name: String,
+    pub version: String,
+    /// "User", "System", "Hosted"... as reported by the device; empty when unknown.
+    pub application_type: String,
+}
+
 pub struct DeviceHandle {
     inner: Mutex<State>,
 }
@@ -390,6 +403,58 @@ async fn open_amfi(
     }
 
     Ok(Some(AmfiClient::new(idevice)))
+}
+
+/// Opens a fresh installation_proxy client: asks lockdown for the service
+/// port and connects to it (same start-service + optional TLS-upgrade
+/// dance as [`open_amfi`]). Installation proxy is what powers
+/// `Lookup`/`Uninstall`, the M8 device app management.
+async fn open_installation_proxy(
+    transport: &Transport,
+    paired: Option<&mut LockdownClient>,
+    pairing_dir: &Path,
+    udid: &str,
+) -> Result<InstallationProxyClient, SidekickError> {
+    let service: String = InstallationProxyClient::service_name().into();
+
+    // 1. Ask lockdown where the service listens (needs a trusted session,
+    //    same rule as AMFI: plaintext StartService gets SessionInactive).
+    let (port, ssl) = if let Some(client) = paired {
+        client
+            .start_service(&*service)
+            .await
+            .map_err(map_idevice_error)?
+    } else {
+        let conn = transport.connect(LOCKDOWN_PORT).await?;
+        let idevice = Idevice::new(conn, "lockdown-query");
+        let mut lockdown = LockdownClient::new(idevice);
+        lockdown
+            .start_service(&*service)
+            .await
+            .map_err(map_idevice_error)?
+    };
+    if port == 0 {
+        log::error!("servizio installation_proxy non disponibile (porta 0)");
+        return Err(SidekickError::Unsupported);
+    }
+
+    // 2. Fresh connection to the service port (mux channel or TCP dial).
+    let conn = transport.connect(port).await?;
+    let mut idevice = Idevice::new(conn, "installation-proxy");
+
+    // 3. Upgrade to TLS in place when the service demands it.
+    if ssl {
+        let Some(pf) = crate::pairing::load(pairing_dir, udid) else {
+            log::warn!("installation_proxy richiede SSL ma nessun pairing record trovato");
+            return Err(SidekickError::NotPaired);
+        };
+        idevice
+            .start_session(&pf, false)
+            .await
+            .map_err(map_idevice_error)?;
+    }
+
+    Ok(InstallationProxyClient::new(idevice))
 }
 
 /// Developer Mode status via AMFI action 3.
@@ -790,6 +855,103 @@ impl DeviceHandle {
                 "wifi sync {}",
                 if enable { "enabled" } else { "disabled" }
             );
+            Ok(())
+        })
+    }
+
+    /// M8: lists the apps installed on this device via `installation_proxy`
+    /// (`Lookup`). `user_only` filters to user-installed apps; `false`
+    /// returns everything (system apps included). Blocking: call from
+    /// `Dispatchers.IO`, never the main thread.
+    pub fn list_installed_apps(&self, user_only: bool) -> Result<Vec<InstalledApp>, SidekickError> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.closed {
+            return Err(SidekickError::UsbError);
+        }
+        let State {
+            transport,
+            lockdown,
+            udid,
+            pairing_dir,
+            rt,
+            ..
+        } = &mut *guard;
+        rt.block_on(async {
+            let mut proxy =
+                open_installation_proxy(transport, lockdown.as_mut(), pairing_dir, udid).await?;
+            let filter = if user_only { Some("User") } else { None };
+            let apps = proxy
+                .get_apps(filter, None)
+                .await
+                .map_err(map_idevice_error)?;
+            let mut out: Vec<InstalledApp> = apps
+                .into_iter()
+                .map(|(bundle_id, info)| {
+                    // installd key names vary across iOS versions: try the
+                    // known candidates and take the first non-empty.
+                    let field = |key: &str| {
+                        info.as_dictionary()
+                            .and_then(|dict| dict.get(key))
+                            .and_then(|v| v.as_string())
+                            .unwrap_or_default()
+                            .to_string()
+                    };
+                    let display_name = ["CFBundleDisplayName", "Title", "DisplayName"]
+                        .iter()
+                        .map(|k| field(k))
+                        .find(|v| !v.is_empty())
+                        .unwrap_or_default();
+                    let version = ["CFBundleShortVersionString", "Version", "BundleVersion"]
+                        .iter()
+                        .map(|k| field(k))
+                        .find(|v| !v.is_empty())
+                        .unwrap_or_default();
+                    let application_type = field("ApplicationType");
+                    InstalledApp {
+                        display_name: if display_name.is_empty() {
+                            bundle_id.clone()
+                        } else {
+                            display_name
+                        },
+                        version,
+                        application_type,
+                        bundle_id,
+                    }
+                })
+                .collect();
+            out.sort_by_key(|a| a.display_name.to_lowercase());
+            log::info!(
+                "installation_proxy: {} app elencate (user_only={user_only})",
+                out.len()
+            );
+            Ok(out)
+        })
+    }
+
+    /// M8: uninstalls an app from this device via `installation_proxy`
+    /// (`Uninstall`). The app's container/data is NOT removed (matching the
+    /// iOS "Offload unused apps" semantics at the service level). Blocking.
+    pub fn uninstall_app(&self, bundle_id: String) -> Result<(), SidekickError> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.closed {
+            return Err(SidekickError::UsbError);
+        }
+        let State {
+            transport,
+            lockdown,
+            udid,
+            pairing_dir,
+            rt,
+            ..
+        } = &mut *guard;
+        rt.block_on(async {
+            let mut proxy =
+                open_installation_proxy(transport, lockdown.as_mut(), pairing_dir, udid).await?;
+            proxy
+                .uninstall(bundle_id.clone(), None)
+                .await
+                .map_err(map_idevice_error)?;
+            log::info!("app disinstallata: {bundle_id}");
             Ok(())
         })
     }
