@@ -51,7 +51,9 @@ import com.example.core.real.uniffi.ipaEdit
 import com.example.core.real.uniffi.ipaParse
 import com.example.core.real.uniffi.openDevice
 import com.example.core.real.uniffi.openDeviceTcp
+import com.example.core.real.uniffi.setLogLevel as rustSetLogLevel
 import com.example.core.real.uniffi.signOnlyApp as rustSignOnlyApp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -250,7 +252,15 @@ class RealSideloadCore(
             loadLibrary()
             try {
                 Log.i(TAG, "sidekick-core versione: ${coreVersion()}")
+                // M6.1: re-apply the persisted Rust log verbosity (the
+                // native logger starts at Info until told otherwise).
+                val stored = LogLevel.entries.getOrNull(prefs.getInt(KEY_LOG_LEVEL, 0))
+                if (stored != null && stored != LogLevel.INFO) {
+                    rustSetLogLevel(stored.toRustLevelValue())
+                    _logLevel.value = stored
+                }
             } catch (t: Throwable) {
+                if (t is CancellationException) throw t
                 Log.e(TAG, "core nativo non disponibile", t)
             }
             // Wi-Fi re-hydration needs the native library only: run it as a
@@ -1035,6 +1045,7 @@ class RealSideloadCore(
                 Log.e(TAG, "panic del core durante la modifica IPA", e)
                 failure("Errore interno del core. Riprova.")
             } catch (t: Throwable) {
+                if (t is CancellationException) throw t
                 outputTmp.delete()
                 iconTmp.delete()
                 Log.e(TAG, "modifica IPA fallita", t)
@@ -1502,6 +1513,7 @@ class RealSideloadCore(
                     )
                 )
             } catch (t: Throwable) {
+                if (t is CancellationException) throw t
                 Log.e(TAG, "installazione inattesa", t)
                 events.send(
                     InstallStep(
@@ -1622,6 +1634,7 @@ class RealSideloadCore(
                         }
                     }
                 } catch (t: Throwable) {
+                    if (t is CancellationException) throw t
                     Log.w(TAG, "rinnovo di ${app.id} su ${device.name} fallito", t)
                     lastError = "Errore inatteso durante il rinnovo."
                 }
@@ -2032,7 +2045,30 @@ class RealSideloadCore(
             Result.success(Unit)
         }
 
-    override suspend fun setLogLevel(level: LogLevel): Result<Unit> = notImplemented()
+    /**
+     * M6.1: sets the Rust logcat verbosity (INFO/DEBUG/VERBOSE) and persists
+     * it; applied again at the next startup by the bootstrap.
+     */
+    override suspend fun setLogLevel(level: LogLevel): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            try {
+                rustSetLogLevel(level.toRustLevelValue())
+                prefs.edit().putInt(KEY_LOG_LEVEL, level.ordinal).apply()
+                _logLevel.value = level
+                Log.i(TAG, "livello di log: $level")
+                Result.success(Unit)
+            } catch (t: Throwable) {
+                Log.w(TAG, "impostazione livello di log fallita", t)
+                failure("Impossibile impostare il livello di log.")
+            }
+        }
+
+    /** Contract log level -> Rust `log::LevelFilter` value (see UDL docs). */
+    private fun LogLevel.toRustLevelValue(): UByte = when (this) {
+        LogLevel.INFO -> 3u
+        LogLevel.DEBUG -> 4u
+        LogLevel.VERBOSE -> 5u
+    }
 
     override suspend fun regenerateCertificate(): Result<Unit> = notImplemented()
 
@@ -2041,6 +2077,7 @@ class RealSideloadCore(
     private companion object {
         const val TAG = "SideKickCore"
         const val KEY_ANISETTE_URL = "anisette_url"
+        const val KEY_LOG_LEVEL = "log_level"
 
         /** Bonjour type iOS advertises for Wi-Fi lockdown (lockdown port 62078). */
         const val NSD_MOBDEV2_SERVICE_TYPE = "_apple-mobdev2._tcp."

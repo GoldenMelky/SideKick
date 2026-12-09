@@ -2,6 +2,11 @@ namespace sidekick {
     /// Smoke-test function: proves the Rust -> Kotlin FFI pipeline end to end.
     string core_version();
 
+    /// M6.1: sets the minimum level emitted by the "SideKickCore" logcat
+    /// tag. Values mirror `log::LevelFilter`: 3 = Info, 4 = Debug,
+    /// 5 = Trace (the contract's VERBOSE). Other values fall back to Info.
+    void set_log_level(u8 level);
+
     /// Opens an iOS device over a raw USB connection.
     ///
     /// `fd` is the descriptor from Android's hidden

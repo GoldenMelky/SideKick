@@ -52,21 +52,97 @@ pub use crate::ipa::{IpaEditSpec, IpaInfo, ipa_edit, ipa_parse};
 
 /// Smoke-test function: proves the Rust -> Kotlin FFI pipeline end to end.
 pub fn core_version() -> String {
+    // First FFI call of the app bootstrap: make sure the logcat logger is
+    // up before any other Rust log line is emitted (idempotent).
+    #[cfg(target_os = "android")]
+    init_logging();
     env!("CARGO_PKG_VERSION").to_string()
 }
 
-/// Routes `log` to Android logcat under the "SideKickCore" tag, once.
+/// Routes `log` records to logcat under the "SideKickCore" tag, once, with
+/// a runtime-adjustable minimum level (M6.1: the contract's `setLogLevel`
+/// drives [`set_log_level`]).
 ///
 /// Never logs secrets: pairing records, key material and tokens must not be
 /// passed to `log::*` anywhere in this crate (see `docs/PROGRESS.md`).
 #[cfg(target_os = "android")]
+mod logcat {
+    use android_log_sys::__android_log_write;
+    use std::sync::atomic::{AtomicU8, Ordering};
+
+    // NDK log priorities (android/log.h): android_log-sys only binds the
+    // write function, the constants live here.
+    const ANDROID_LOG_VERBOSE: i32 = 2;
+    const ANDROID_LOG_DEBUG: i32 = 3;
+    const ANDROID_LOG_INFO: i32 = 4;
+    const ANDROID_LOG_WARN: i32 = 5;
+    const ANDROID_LOG_ERROR: i32 = 6;
+
+    /// Minimum level actually emitted; stores `log::LevelFilter` values.
+    static MIN_LEVEL: AtomicU8 = AtomicU8::new(log::LevelFilter::Info as u8);
+
+    pub fn set_min_level(level: log::LevelFilter) {
+        MIN_LEVEL.store(level as u8, Ordering::Relaxed);
+    }
+
+    struct Logger;
+
+    impl log::Log for Logger {
+        fn enabled(&self, metadata: &log::Metadata) -> bool {
+            metadata.level() as u8 >= MIN_LEVEL.load(Ordering::Relaxed)
+        }
+
+        fn log(&self, record: &log::Record) {
+            if !self.enabled(record.metadata()) {
+                return;
+            }
+            let priority = match record.level() {
+                log::Level::Error => ANDROID_LOG_ERROR,
+                log::Level::Warn => ANDROID_LOG_WARN,
+                log::Level::Info => ANDROID_LOG_INFO,
+                log::Level::Debug => ANDROID_LOG_DEBUG,
+                log::Level::Trace => ANDROID_LOG_VERBOSE,
+            };
+            let message = record.args().to_string();
+            let c_tag = std::ffi::CString::new("SideKickCore");
+            let c_msg = std::ffi::CString::new(message);
+            if let (Ok(tag), Ok(msg)) = (c_tag, c_msg) {
+                // SAFETY: both CStrings are NUL-terminated and outlive the call.
+                let _ = unsafe { __android_log_write(priority, tag.as_ptr(), msg.as_ptr()) };
+            }
+        }
+
+        fn flush(&self) {}
+    }
+
+    static LOGGER: Logger = Logger;
+
+    pub fn init() {
+        // Idempotent: the second set_logger call fails and is ignored. The
+        // facade max level stays Trace; the atomic filter above is what
+        // `set_log_level` adjusts at runtime.
+        let _ = log::set_logger(&LOGGER);
+        log::set_max_level(log::LevelFilter::Trace);
+    }
+}
+
+#[cfg(target_os = "android")]
 fn init_logging() {
-    use android_logger::Config;
-    android_logger::init_once(
-        Config::default()
-            .with_tag("SideKickCore")
-            .with_max_level(log::LevelFilter::Debug),
-    );
+    logcat::init();
+}
+
+/// M6.1: sets the minimum level emitted by the "SideKickCore" logcat tag.
+/// Values mirror `log::LevelFilter`: 3 = Info, 4 = Debug, 5 = Trace (the
+/// contract's VERBOSE). Any other value falls back to Info. No-op on host.
+pub fn set_log_level(level: u8) {
+    #[cfg(target_os = "android")]
+    logcat::set_min_level(match level {
+        5 => log::LevelFilter::Trace,
+        4 => log::LevelFilter::Debug,
+        _ => log::LevelFilter::Info,
+    });
+    #[cfg(not(target_os = "android"))]
+    let _ = level;
 }
 
 /// Opens an iOS device over a raw USB connection (see the UDL docs).

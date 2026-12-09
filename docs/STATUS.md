@@ -71,7 +71,7 @@ Design decisions already taken (do not re-investigate; if one turns out wrong, r
 
 Goal and acceptance: `docs/SPEC.md` § M6 — Italian error mapping, cancellation, retry with backoff (never against Apple login), log level respected, Keystore encryption of pairing records, README with build steps, `./gradlew testDebugUnitTest` green.
 
-- [ ] **M6.1** Log level respected + cancellation safety: custom dynamic Rust logger (atomic level filter replacing fixed `android_logger` init), UDL `set_log_level`, Kotlin `setLogLevel` implemented (persist + apply at startup + update StateFlow); audit coroutine `catch (t: Throwable)` blocks to rethrow `CancellationException`.
+- [x] **M6.1** Log level respected + cancellation safety: custom dynamic Rust logger (atomic level filter replacing fixed `android_logger` init), UDL `set_log_level`, Kotlin `setLogLevel` implemented (persist + apply at startup + update StateFlow); audit coroutine `catch (t: Throwable)` blocks to rethrow `CancellationException`. VERIFIED: cargo tests 50, clippy clean, gradle testDebugUnitTest green; runtime level check on device in M6.5.
 - [ ] **M6.2** Keystore encryption of pairing records: bridge pattern like `VaultStorage`/`VaultBridge` — Rust `pairing.rs` read/write through a Kotlin-provided AES-GCM crypto callback; plaintext records upgraded on first save. No secrets in logs.
 - [ ] **M6.3** Retry with backoff for Wi-Fi/TCP device connections only (never against Apple endpoints/login) + audit Italian error mapping on all user-facing paths.
 - [ ] **M6.4** README with build steps; `./gradlew testDebugUnitTest assembleDebug` green; cargo tests + clippy green.
