@@ -53,7 +53,7 @@ pub fn set_pairing_crypto(bridge: Box<dyn PairingCryptoBridge>) {
 // `InstallProgressBridge` trait and the `InstallStep` enum by name — all
 // resolved at the crate root (the UDL enums are placeholders consumed by
 // the derive, exactly like `SidekickError`).
-pub use crate::install::{InstallProgressBridge, InstallStep, sign_only_app};
+pub use crate::install::{InstallProgressBridge, InstallStep, SigningIdentity, sign_only_app};
 
 // IPA library (M3): `IpaInfo`/`IpaEditSpec` and the two operations are
 // referenced by the scaffolding from the crate root.

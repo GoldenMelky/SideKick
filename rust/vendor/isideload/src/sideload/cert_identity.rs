@@ -109,6 +109,38 @@ impl CertificateIdentity {
         serial.trim_start_matches('0').to_string().to_uppercase()
     }
 
+    /// SideKick (M12d): builds a signing identity from a user-provided
+    /// PKCS#12 container instead of the Apple-issued flow. The container
+    /// must hold an RSA private key (PKCS#8) and at least one certificate.
+    /// No machine id/name: the identity comes from the user, not from a
+    /// certificate request round-trip with Apple.
+    pub fn from_p12(p12: &[u8], password: &str) -> Result<Self, Report> {
+        let store = p12_keystore::KeyStore::from_pkcs12(
+            p12,
+            password,
+            p12_keystore::Pkcs12ImportPolicy::Relaxed,
+        )
+        .context("failed to parse the PKCS#12 container (wrong password?)")?;
+        let (_alias, chain) = store
+            .private_key_chain()
+            .context("the PKCS#12 container has no private key entry")?;
+        let private_key = RsaPrivateKey::from_pkcs8_der(chain.key().as_der())
+            .context("the PKCS#12 private key is not a valid PKCS#8 RSA key")?;
+        let cert_der = chain
+            .certs()
+            .first()
+            .context("the PKCS#12 key entry has no certificate")?
+            .as_der();
+        let certificate =
+            Certificate::from_der(cert_der).context("failed to decode the signing certificate")?;
+        Ok(Self {
+            machine_id: String::new(),
+            machine_name: String::new(),
+            certificate,
+            private_key,
+        })
+    }
+
     pub async fn retrieve<C: MaxCertsCallback>(
         machine_name: &str,
         apple_email: &str,

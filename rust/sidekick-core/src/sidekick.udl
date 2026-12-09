@@ -96,6 +96,8 @@ namespace sidekick {
     /// never trusted blindly); `get-task-allow` is forced true. Progress is
     /// reported through `progress` on the calling thread; `vault` backs the
     /// Keystore-encrypted storage of the code-signing private key.
+    /// `signing_identity` (M12d) optionally overrides the Apple-issued
+    /// certificate with a user-imported PKCS#12 (null = automatic).
     [Throws=SidekickError]
     string sign_only_app(
         bytes session_blob,
@@ -104,7 +106,8 @@ namespace sidekick {
         string ipa_path,
         string extra_entitlements,
         InstallProgressBridge progress,
-        VaultBridge vault
+        VaultBridge vault,
+        SigningIdentity? signing_identity
     );
 
     /// Parses an IPA: display name, bundle id, version, build, minimum iOS
@@ -219,6 +222,14 @@ dictionary InstalledApp {
     string application_type;
 };
 
+/// M12d: user-provided signing material (a PKCS#12 container with an RSA
+/// key and its certificate). Passing null means "use the automatic
+/// Apple-issued certificate flow".
+dictionary SigningIdentity {
+    bytes p12;
+    string password;
+};
+
 interface DeviceHandle {
     /// Reads the full device info. Restores a stored pairing session when
     /// a valid pairing record exists for this UDID.
@@ -257,6 +268,8 @@ interface DeviceHandle {
     /// PublicStaging and install via installation_proxy. Progress (0-100 per
     /// step) is reported through `progress` on the calling thread; `vault`
     /// backs the Keystore-encrypted storage of the code-signing private key.
+    /// `signing_identity` (M12d) optionally overrides the Apple-issued
+    /// certificate with a user-imported PKCS#12 (null = automatic).
     [Throws=SidekickError]
     void install_app(
         bytes session_blob,
@@ -265,7 +278,8 @@ interface DeviceHandle {
         string ipa_path,
         string extra_entitlements,
         InstallProgressBridge progress,
-        VaultBridge vault
+        VaultBridge vault,
+        SigningIdentity? signing_identity
     );
 
     /// Tears down the lockdown connection and stops the mux read thread.

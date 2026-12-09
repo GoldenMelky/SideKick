@@ -81,6 +81,18 @@ pub enum InstallStep {
     Installation,
 }
 
+/// M12d: user-provided signing material (declared in `sidekick.udl`; the
+/// scaffolding generates the FFI conversion impls, exactly like `IpaInfo`).
+/// A PKCS#12 container (certificate + RSA private key) that replaces the
+/// Apple-issued certificate identity when the user picks one in the library.
+#[derive(Debug, Clone)]
+pub struct SigningIdentity {
+    /// Raw PKCS#12 (.p12/.pfx) container bytes.
+    pub p12: Vec<u8>,
+    /// Password protecting the container.
+    pub password: String,
+}
+
 // ---------------------------------------------------------------------------
 // No-op isideload callbacks
 // ---------------------------------------------------------------------------
@@ -294,6 +306,7 @@ fn build_sideloader(
     dev_session: DeveloperSession,
     email: String,
     extra_entitlements: Dictionary,
+    signing_identity: Option<crate::SigningIdentity>,
 ) -> Result<PinnedSideloader, Report> {
     let mut sideloader = SideloaderBuilder::new(dev_session, email)
         .team_selection(TeamSelection::First)
@@ -309,6 +322,15 @@ fn build_sideloader(
         .delete_app_after_install(false)
         .build();
     sideloader.set_extra_entitlements(extra_entitlements);
+    // M12d: optional user-picked signing identity from the certificate
+    // library (PKCS#12 with private key); replaces the Apple round-trip.
+    if let Some(identity) = signing_identity {
+        let cert_identity = isideload::sideload::cert_identity::CertificateIdentity::from_p12(
+            &identity.p12,
+            &identity.password,
+        )?;
+        sideloader.set_external_identity(cert_identity);
+    }
     Ok(sideloader)
 }
 
@@ -346,6 +368,7 @@ where
 /// Signs an IPA without installing it; returns the path to the signed
 /// `.app` bundle directory (the Kotlin side zips it for export). See the
 /// UDL docs. Blocking.
+#[allow(clippy::too_many_arguments)]
 pub fn sign_only_app(
     session_blob: Vec<u8>,
     anisette_url: String,
@@ -354,6 +377,7 @@ pub fn sign_only_app(
     extra_entitlements: String,
     progress: Box<dyn InstallProgressBridge>,
     vault: Box<dyn VaultBridge>,
+    signing_identity: Option<crate::SigningIdentity>,
 ) -> Result<String, SidekickError> {
     #[cfg(target_os = "android")]
     crate::init_logging();
@@ -376,7 +400,7 @@ pub fn sign_only_app(
             .await
             .context("restore account")?;
         let dev_session = DeveloperSession::from_account(&mut account).await?;
-        let mut sideloader = build_sideloader(dev_session, email, extra)?;
+        let mut sideloader = build_sideloader(dev_session, email, extra, signing_identity)?;
         let team = sideloader.get_team().await?;
         sign_with_progress(&mut sideloader, app_dir, team, &emit).await
     })
@@ -405,6 +429,7 @@ impl DeviceHandle {
         extra_entitlements: String,
         progress: Box<dyn InstallProgressBridge>,
         vault: Box<dyn VaultBridge>,
+        signing_identity: Option<crate::SigningIdentity>,
     ) -> Result<(), SidekickError> {
         #[cfg(target_os = "android")]
         crate::init_logging();
@@ -434,7 +459,8 @@ impl DeviceHandle {
                 .await
                 .context("restore account")?;
             let dev_session = DeveloperSession::from_account(&mut account).await?;
-            let mut sideloader = build_sideloader(dev_session, email, extra)?;
+            let mut sideloader =
+                build_sideloader(dev_session, email, extra, signing_identity)?;
             let team = sideloader.get_team().await?;
 
             // Register this device on the portal (part of the certificate

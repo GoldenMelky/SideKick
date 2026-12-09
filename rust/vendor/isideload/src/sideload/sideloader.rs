@@ -40,6 +40,10 @@ pub struct Sideloader<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> {
     team: Option<DeveloperTeam>,
     // SideKick (M4.4): extra entitlements overlaid at signing (see `sign`).
     extra_entitlements: Option<Dictionary>,
+    // SideKick (M12d): user-provided signing identity (parsed from a
+    // PKCS#12); when set it replaces the Apple certificate round-trip in
+    // `sign_app`. Consumed by the first `sign_app` call.
+    external_identity: Option<CertificateIdentity>,
 }
 
 impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
@@ -67,7 +71,15 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
             delete_app_after_install,
             team: None,
             extra_entitlements: None,
+            external_identity: None,
         }
+    }
+
+    /// SideKick (M12d): set a user-provided signing identity (see
+    /// [`CertificateIdentity::from_p12`]). When set, `sign_app` signs with
+    /// it instead of retrieving/requesting an Apple-issued certificate.
+    pub fn set_external_identity(&mut self, identity: CertificateIdentity) {
+        self.external_identity = Some(identity);
     }
 
     /// SideKick (M4.4): set the extra entitlements to overlay on every
@@ -97,16 +109,25 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
             Some(t) => t,
             None => self.get_team().await?,
         };
-        let cert_identity = CertificateIdentity::retrieve(
-            &self.machine_name,
-            &self.apple_email,
-            &mut self.dev_session,
-            &team,
-            self.storage.as_ref(),
-            &self.max_certs_behavior,
-        )
-        .await
-        .context("Failed to retrieve certificate identity")?;
+        let cert_identity = match self.external_identity.take() {
+            // SideKick (M12d): user-picked identity from the library.
+            Some(identity) => {
+                info!("Using the user-provided signing identity");
+                identity
+            }
+            None => {
+                CertificateIdentity::retrieve(
+                    &self.machine_name,
+                    &self.apple_email,
+                    &mut self.dev_session,
+                    &team,
+                    self.storage.as_ref(),
+                    &self.max_certs_behavior,
+                )
+                .await
+                .context("Failed to retrieve certificate identity")?
+            }
+        };
 
         if let Some(callback) = &progress_callback {
             callback(0.1).await;
