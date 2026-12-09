@@ -66,6 +66,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -179,7 +180,8 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
     private val _account = MutableStateFlow<AppleAccount?>(null)
     override val account: StateFlow<AppleAccount?> = _account.asStateFlow()
 
-    override val renewalHistory: StateFlow<List<RenewalHistoryItem>> = MutableStateFlow(emptyList())
+    private val _renewalHistory = MutableStateFlow<List<RenewalHistoryItem>>(emptyList())
+    override val renewalHistory: StateFlow<List<RenewalHistoryItem>> = _renewalHistory.asStateFlow()
 
     private val _anisetteUrl = MutableStateFlow(loadAnisetteUrl())
     override val anisetteUrl: StateFlow<String> = _anisetteUrl.asStateFlow()
@@ -1365,7 +1367,12 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
         }
     }
 
-    override fun install(appId: String, deviceId: String): Flow<InstallStep> = channelFlow {
+    /**
+     * The single sign+install pipeline, shared by [install] and the M5
+     * automatic-refresh loop. Emits pre-check errors and then the Rust
+     * progress steps until DONE or ERROR.
+     */
+    private fun installFlow(appId: String, deviceId: String): Flow<InstallStep> = channelFlow {
         val app = _apps.value.find { it.id == appId }
         val handle = findEntry(deviceId)?.handle
         val account = _account.value
@@ -1510,6 +1517,9 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
         }
     }
 
+    override fun install(appId: String, deviceId: String): Flow<InstallStep> =
+        installFlow(appId, deviceId)
+
     override suspend fun setAppActive(appId: String, active: Boolean): Result<Unit> =
         withContext(Dispatchers.IO) {
             val app = _apps.value.find { it.id == appId }
@@ -1531,19 +1541,129 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
             Result.success(Unit)
         }
 
+    /**
+     * M5 automatic refresh: re-signs and reinstalls the active apps that are
+     * within the expiry window on every reachable device with auto-refresh
+     * enabled, emitting one STARTED/SUCCESS-or-FAILED event per (device,
+     * app) pair and recording every attempt in [renewalHistory].
+     *
+     * Candidate apps: active ones whose certificate is within
+     * [REFRESH_EXPIRY_THRESHOLD_DAYS] days. The core has no live countdown,
+     * so installed apps carry the full 7-day window and all qualify — an
+     * honest "refresh everything active" behaviour.
+     *
+     * Candidate devices: tracked entries with a live session (USB or Wi-Fi),
+     * paired and auto-refresh enabled. Offline Wi-Fi placeholders (no
+     * handle) are skipped; the caller sees nothing for them.
+     */
     override fun refreshAll(): Flow<RefreshEvent> = flow {
-        // Honest STUB: a single FAILED event so the UI reports it instead of
-        // waiting forever. M5 will replace this with the real refresh loop.
-        emit(
-            RefreshEvent(
-                deviceId = "",
-                deviceName = "Sistema",
-                appName = "Rinnovo automatico",
-                status = RefreshStatus.FAILED,
-                message = "Non ancora implementato",
-                timestamp = "Adesso"
+        val account = _account.value
+        if (account == null || !account.isSignedIn) {
+            emit(
+                RefreshEvent(
+                    deviceId = "none",
+                    deviceName = "Sistema",
+                    appName = "Rinnovo automatico",
+                    status = RefreshStatus.FAILED,
+                    message = "Accesso Apple ID richiesto per il rinnovo automatico.",
+                    timestamp = nowText(),
+                )
             )
-        )
+            return@flow
+        }
+        val targets = entries.values.filter { e ->
+            e.handle != null && e.snapshot.isPaired && e.snapshot.autoRefreshEnabled
+        }
+        val apps = _apps.value.filter {
+            it.isActive &&
+                (it.daysRemaining == null || it.daysRemaining <= REFRESH_EXPIRY_THRESHOLD_DAYS)
+        }
+        if (targets.isEmpty() || apps.isEmpty()) {
+            emit(
+                RefreshEvent(
+                    deviceId = "none",
+                    deviceName = "Sistema",
+                    appName = "Rinnovo automatico",
+                    status = RefreshStatus.FAILED,
+                    message = "Nessun dispositivo raggiungibile con il rinnovo attivo, " +
+                        "oppure nessuna app attiva da rinnovare.",
+                    timestamp = nowText(),
+                )
+            )
+            return@flow
+        }
+        for (entry in targets) {
+            val device = entry.snapshot
+            for (app in apps) {
+                emit(
+                    RefreshEvent(
+                        deviceId = device.id,
+                        deviceName = device.name,
+                        appName = app.displayName,
+                        status = RefreshStatus.STARTED,
+                        message = "Rinnovo su ${device.name} (${device.lastAddress})...",
+                        timestamp = nowText(),
+                    )
+                )
+                var done = false
+                var lastError: String? = null
+                try {
+                    installFlow(app.id, device.id).collect { step ->
+                        when {
+                            step.state == StepState.DONE -> done = true
+                            step.state == StepState.ERROR -> lastError = step.message
+                        }
+                    }
+                } catch (t: Throwable) {
+                    Log.w(TAG, "rinnovo di ${app.id} su ${device.name} fallito", t)
+                    lastError = "Errore inatteso durante il rinnovo."
+                }
+                val ok = done && lastError == null
+                val detail = when {
+                    ok -> "App firmata e reinstallata."
+                    else -> lastError ?: "Rinnovo non completato."
+                }
+                appendRenewal(device.name, app.displayName, success = ok, detail)
+                emit(
+                    RefreshEvent(
+                        deviceId = device.id,
+                        deviceName = device.name,
+                        appName = app.displayName,
+                        status = if (ok) RefreshStatus.SUCCESS else RefreshStatus.FAILED,
+                        message = detail,
+                        timestamp = nowText(),
+                    )
+                )
+            }
+        }
+    }
+
+    /** Clock text for refresh events and history entries. */
+    private fun nowText(): String =
+        java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault())
+            .format(java.util.Date())
+
+    /** Records one refresh attempt (most recent first, capped). */
+    private fun appendRenewal(
+        deviceName: String,
+        appName: String,
+        success: Boolean,
+        detail: String,
+    ) {
+        _renewalHistory.update { hist ->
+            (
+                listOf(
+                    RenewalHistoryItem(
+                        id = "ren-${UUID.randomUUID().toString().take(8)}",
+                        deviceName = deviceName,
+                        appName = appName,
+                        timestamp = nowText(),
+                        success = success,
+                        detail = detail,
+                    )
+                ) + hist
+                ).take(RENEWAL_HISTORY_LIMIT)
+        }
     }
 
     override suspend fun scanWirelessDevices(): List<Device> =
@@ -1935,6 +2055,12 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
 
         /** Schema version of wireless_devices.json. */
         const val WIRELESS_REGISTRY_VERSION = 1
+
+        /** Certificate window (days) inside which refreshAll renews an app. */
+        const val REFRESH_EXPIRY_THRESHOLD_DAYS = 7
+
+        /** Cap for the in-memory renewal history exposed to the UI. */
+        const val RENEWAL_HISTORY_LIMIT = 50
 
         /** SPEC free-account limit: at most 3 active apps. */
         const val FREE_ACTIVE_APP_LIMIT = 3
