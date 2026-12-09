@@ -129,6 +129,29 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
         File(appContext.filesDir, "apple").apply { mkdirs() }
 
     /**
+     * Per-device preferences (M5.3): auto-refresh flag keyed by Device.id,
+     * persisted across restarts. Loaded before any device is tracked.
+     */
+    private val devicePrefsFile: File = File(appContext.filesDir, "device_prefs.json")
+    private val devicePrefs = ConcurrentHashMap<String, Boolean>()
+
+    /**
+     * Registry of known paired Wi-Fi devices (M5.3), persisted so the
+     * Wireless screen and the background refresh can find them again after
+     * a restart. Keyed by IP; only paired devices with a UDID are kept.
+     */
+    private val wirelessDevicesFile: File = File(appContext.filesDir, "wireless_devices.json")
+    private val wirelessRecords = ConcurrentHashMap<String, WirelessRecord>()
+
+    /** One persisted Wi-Fi device record. */
+    private data class WirelessRecord(
+        val name: String,
+        val ip: String,
+        val udid: String,
+        val paired: Boolean,
+    )
+
+    /**
      * IPA library: one directory per app (`original.ipa`, optional
      * `edited.ipa`, `icon.png`, optional `custom_icon.png`) plus
      * `library.json` with the contract metadata.
@@ -209,6 +232,11 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
     // ---- lifecycle ----
 
     init {
+        // Device prefs must be ready before any device is tracked (the USB
+        // enumeration below can fire immediately); small local file, safe
+        // to read synchronously.
+        loadDevicePrefs()
+
         // Bootstrap (background, never crashes the app): the smoke test
         // proves the native library loads and the FFI pipeline works, then
         // the saved Apple session is restored if present.
@@ -219,6 +247,9 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
             } catch (t: Throwable) {
                 Log.e(TAG, "core nativo non disponibile", t)
             }
+            // Wi-Fi re-hydration needs the native library only: run it as a
+            // child so it never waits for the (network-bound) session restore.
+            launch { restoreWirelessDevices() }
             restoreSavedSession()
         }
 
@@ -306,10 +337,12 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
                 serialNumber = session.serialNumber,
             )
             val info = handle.getDeviceInfo()
+            val base = toDevice(info, ConnectionType.USB, "usb-${device.deviceId}", "USB OTG")
+            val snapshot = base.copy(autoRefreshEnabled = devicePrefs[base.id] ?: false)
             entries[device.deviceId] = Entry(
                 key = device.deviceId,
                 usbDevice = device,
-                snapshot = toDevice(info, ConnectionType.USB, "usb-${device.deviceId}", "USB OTG"),
+                snapshot = snapshot,
                 handle = handle,
                 session = session,
             )
@@ -488,13 +521,14 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
         nameHint: String = "",
     ): Device {
         val key = wirelessKey(ip)
-        val snapshot = toDevice(
+        val base = toDevice(
             info = info,
             connectionType = ConnectionType.WIFI,
             idFallback = "wifi-$ip",
             lastAddress = "$ip:$WIRELESS_LOCKDOWN_PORT",
             nameFallback = nameHint.ifEmpty { "Dispositivo Wi-Fi" },
         )
+        val snapshot = base.copy(autoRefreshEnabled = devicePrefs[base.id] ?: false)
         entries[key]?.let { old ->
             try {
                 old.handle?.shutdown()
@@ -510,6 +544,16 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
             session = null,
         )
         publish()
+        // Persist paired devices only: an unpaired discovery is session-only.
+        if (info.paired && info.udid.isNotEmpty()) {
+            wirelessRecords[ip] = WirelessRecord(
+                name = info.name.ifEmpty { nameHint },
+                ip = ip,
+                udid = info.udid,
+                paired = true,
+            )
+            persistWirelessRecords()
+        }
         Log.i(TAG, "dispositivo Wi-Fi pronto: udid=${info.udid} paired=${info.paired} ip=$ip")
         return snapshot
     }
@@ -573,6 +617,159 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
                 }
             }
         }
+
+    // ---- device persistence (M5.3) ----
+
+    /** Loads the per-device auto-refresh prefs; corrupt file is preserved. */
+    private fun loadDevicePrefs() {
+        try {
+            if (!devicePrefsFile.isFile) return
+            val devices = JSONObject(devicePrefsFile.readText()).optJSONObject("devices") ?: return
+            for (key in devices.keys()) {
+                devicePrefs[key] = devices.optBoolean(key, false)
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "lettura device_prefs fallita (file conservato)", t)
+            runCatching {
+                devicePrefsFile.renameTo(File(appContext.filesDir, "device_prefs.json.corrupt"))
+            }
+        }
+    }
+
+    /** Persists the per-device prefs atomically (tmp + rename). */
+    private fun persistDevicePrefs() {
+        try {
+            val devices = JSONObject()
+            for ((id, enabled) in devicePrefs) devices.put(id, enabled)
+            val document = JSONObject()
+                .put("version", DEVICE_PREFS_VERSION)
+                .put("devices", devices)
+            val tmp = File(appContext.filesDir, "device_prefs.json.tmp")
+            tmp.writeText(document.toString())
+            replaceFile(tmp, devicePrefsFile)
+        } catch (t: Throwable) {
+            Log.e(TAG, "salvataggio device_prefs fallito", t)
+        }
+    }
+
+    /** Loads the paired Wi-Fi device registry; corrupt file is preserved. */
+    private fun loadWirelessRecords() {
+        try {
+            if (!wirelessDevicesFile.isFile) return
+            val array = JSONObject(wirelessDevicesFile.readText())
+                .optJSONArray("devices") ?: JSONArray()
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                val ip = obj.optString("ip")
+                if (ip.isBlank()) continue
+                wirelessRecords[ip] = WirelessRecord(
+                    name = obj.optString("name"),
+                    ip = ip,
+                    udid = obj.optString("udid"),
+                    paired = obj.optBoolean("paired", false),
+                )
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "lettura registro Wi-Fi fallita (file conservato)", t)
+            runCatching {
+                wirelessDevicesFile.renameTo(
+                    File(appContext.filesDir, "wireless_devices.json.corrupt")
+                )
+            }
+        }
+    }
+
+    /** Persists the Wi-Fi device registry atomically (tmp + rename). */
+    private fun persistWirelessRecords() {
+        try {
+            val array = JSONArray()
+            for (rec in wirelessRecords.values) {
+                array.put(JSONObject().apply {
+                    put("name", rec.name)
+                    put("ip", rec.ip)
+                    put("udid", rec.udid)
+                    put("paired", rec.paired)
+                })
+            }
+            val document = JSONObject()
+                .put("version", WIRELESS_REGISTRY_VERSION)
+                .put("devices", array)
+            val tmp = File(appContext.filesDir, "wireless_devices.json.tmp")
+            tmp.writeText(document.toString())
+            replaceFile(tmp, wirelessDevicesFile)
+        } catch (t: Throwable) {
+            Log.e(TAG, "salvataggio registro Wi-Fi fallito", t)
+        }
+    }
+
+    /**
+     * Re-hydrates the persisted Wi-Fi registry at startup: reachable
+     * devices come online with a live TCP session; unreachable ones stay
+     * listed as honest offline entries (no handle, `isOnline = false`).
+     */
+    private suspend fun restoreWirelessDevices() {
+        loadWirelessRecords()
+        if (wirelessRecords.isEmpty()) return
+        Log.i(TAG, "ripristino dispositivi Wi-Fi: ${wirelessRecords.size}")
+        for (rec in wirelessRecords.values.toList()) {
+            val key = wirelessKey(rec.ip)
+            if (entries[key]?.handle != null) continue // already online (scan raced)
+            var handle: DeviceHandle? = null
+            try {
+                if (!tcpReachable(rec.ip, WIRELESS_LOCKDOWN_PORT, TCP_PRECHECK_TIMEOUT_MS)) {
+                    trackOfflineWireless(rec)
+                    continue
+                }
+                handle = openDeviceTcp(rec.ip, pairingDir.path)
+                trackWireless(rec.ip, handle, handle.getDeviceInfo(), nameHint = rec.name)
+                handle = null // ownership transferred to the entry
+            } catch (t: Throwable) {
+                Log.w(TAG, "ripristino Wi-Fi fallito per ${rec.ip}", t)
+                try {
+                    handle?.shutdown()
+                } catch (_: Throwable) {}
+                trackOfflineWireless(rec)
+            }
+        }
+    }
+
+    /** Offline placeholder for a registered Wi-Fi device that is unreachable. */
+    private fun trackOfflineWireless(rec: WirelessRecord) {
+        val key = wirelessKey(rec.ip)
+        if (entries[key]?.handle != null) return // came back online meanwhile
+        val paired = rec.paired && rec.udid.isNotEmpty() &&
+            File(pairingDir, "${rec.udid}.plist").isFile
+        val base = Device(
+            id = rec.udid.ifEmpty { "wifi-${rec.ip}" },
+            name = rec.name.ifEmpty { "Dispositivo Wi-Fi" },
+            model = "N/D",
+            iosVersion = "N/D",
+            udid = rec.udid,
+            totalStorageGb = 0f,
+            usedStorageGb = 0f,
+            connectionType = ConnectionType.WIFI,
+            isConnected = false,
+            isPaired = paired,
+            usbPermissionGranted = true,
+            developerModeEnabled = false,
+            isOnline = false,
+            lastSeenText = "Non in rete",
+            lastAddress = "${rec.ip}:$WIRELESS_LOCKDOWN_PORT",
+            autoRefreshEnabled = false,
+            ecid = "N/D",
+            serialNumber = "N/D",
+            architecture = "N/D",
+            batteryPercent = -1,
+        )
+        entries[key] = Entry(
+            key = key,
+            usbDevice = null,
+            snapshot = base.copy(autoRefreshEnabled = devicePrefs[base.id] ?: false),
+            handle = null,
+            session = null,
+        )
+        publish()
+    }
 
     // ---- M1 real actions ----
 
@@ -1416,7 +1613,22 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
         }
 
     override suspend fun setDeviceAutoRefresh(deviceId: String, enabled: Boolean): Result<Unit> =
-        notImplemented()
+        withContext(Dispatchers.IO) {
+            if (deviceId.isBlank()) {
+                return@withContext failure("Dispositivo non specificato.")
+            }
+            // Persist first: the flag must survive even if the device is not
+            // currently tracked (it applies when the device shows up again).
+            devicePrefs[deviceId] = enabled
+            persistDevicePrefs()
+            val entry = findEntry(deviceId)
+            if (entry != null) {
+                entry.snapshot = entry.snapshot.copy(autoRefreshEnabled = enabled)
+                publish()
+            }
+            Log.i(TAG, "auto-refresh dispositivo $deviceId: $enabled")
+            Result.success(Unit)
+        }
 
     override suspend fun addManualWirelessDevice(name: String, ipAddress: String): Result<Device> =
         withContext(Dispatchers.IO) {
@@ -1717,6 +1929,12 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
 
         /** TCP probe timeout before opening the full FFI session. */
         const val TCP_PRECHECK_TIMEOUT_MS = 2_500
+
+        /** Schema version of device_prefs.json. */
+        const val DEVICE_PREFS_VERSION = 1
+
+        /** Schema version of wireless_devices.json. */
+        const val WIRELESS_REGISTRY_VERSION = 1
 
         /** SPEC free-account limit: at most 3 active apps. */
         const val FREE_ACTIVE_APP_LIMIT = 3
