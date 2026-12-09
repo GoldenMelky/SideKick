@@ -46,7 +46,9 @@ data class AccountUiState(
     /** M12: registered Apple accounts for the switcher section. */
     val accounts: List<AppleAccountSummary> = emptyList(),
     /** M12c: user-imported signing certificates. */
-    val importedCertificates: List<ImportedCertificate> = emptyList()
+    val importedCertificates: List<ImportedCertificate> = emptyList(),
+    /** M12d: certificate picked for signing (null = automatic Apple flow). */
+    val selectedSigningCertificate: String? = null
 )
 
 class AccountViewModel(
@@ -102,6 +104,8 @@ class AccountViewModel(
         state.copy(accounts = accounts)
     }.combine(core.importedCertificates) { state, certs ->
         state.copy(importedCertificates = certs)
+    }.combine(core.selectedSigningCertificate) { state, selected ->
+        state.copy(selectedSigningCertificate = selected)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -173,6 +177,26 @@ class AccountViewModel(
                 _events.emit(appContext.getString(R.string.certificates_delete_done))
             }.onFailure { err ->
                 _events.emit(err.message ?: appContext.getString(R.string.vm_err_import_cert))
+            }
+        }
+    }
+
+    /** M12d: picks (or clears, with null) the signing identity. */
+    fun selectSigningCertificate(id: String?) {
+        viewModelScope.launch {
+            val result = core.selectSigningCertificate(id)
+            result.onFailure { err ->
+                _events.emit(err.message ?: appContext.getString(R.string.vm_err_import_cert))
+            }.onSuccess {
+                val label = uiState.value.importedCertificates
+                    .firstOrNull { it.id == id }?.label
+                _events.emit(
+                    if (label != null) {
+                        appContext.getString(R.string.certificates_signing_selected_done, label)
+                    } else {
+                        appContext.getString(R.string.certificates_signing_auto_done)
+                    }
+                )
             }
         }
     }

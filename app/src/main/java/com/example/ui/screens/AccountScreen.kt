@@ -174,6 +174,8 @@ fun AccountRoute(
         onSelectAccount = viewModel::selectAccount,
         onImportCertificate = { certPicker.launch(arrayOf("*/*")) },
         onDeleteCertificate = viewModel::deleteCertificate,
+        selectedSigningCertificate = uiState.selectedSigningCertificate,
+        onSelectSigningCertificate = viewModel::selectSigningCertificate,
         modifier = modifier
     )
 }
@@ -195,6 +197,8 @@ fun AccountScreen(
     onSelectAccount: (String) -> Unit,
     onImportCertificate: () -> Unit,
     onDeleteCertificate: (String) -> Unit,
+    selectedSigningCertificate: String?,
+    onSelectSigningCertificate: (String?) -> Unit,
     modifier: Modifier = Modifier
 ) {
     if (uiState.isLoading) {
@@ -302,8 +306,10 @@ fun AccountScreen(
                             )
                             CertificatesCard(
                                 certificates = uiState.importedCertificates,
+                                selectedSigningCertificate = selectedSigningCertificate,
                                 onImport = onImportCertificate,
-                                onDelete = onDeleteCertificate
+                                onDelete = onDeleteCertificate,
+                                onSelectSigning = onSelectSigningCertificate
                             )
                         }
                         Column(
@@ -355,8 +361,10 @@ fun AccountScreen(
                 item {
                     CertificatesCard(
                         certificates = uiState.importedCertificates,
+                        selectedSigningCertificate = selectedSigningCertificate,
                         onImport = onImportCertificate,
-                        onDelete = onDeleteCertificate
+                        onDelete = onDeleteCertificate,
+                        onSelectSigning = onSelectSigningCertificate
                     )
                 }
                 item {
@@ -656,8 +664,10 @@ private fun AccountsCard(
 @Composable
 private fun CertificatesCard(
     certificates: List<ImportedCertificate>,
+    selectedSigningCertificate: String?,
     onImport: () -> Unit,
-    onDelete: (String) -> Unit
+    onDelete: (String) -> Unit,
+    onSelectSigning: (String?) -> Unit
 ) {
     Card(
         shape = MaterialTheme.shapes.medium,
@@ -683,6 +693,20 @@ private fun CertificatesCard(
                     style = MaterialTheme.typography.titleMedium
                 )
             }
+
+            // M12d: which identity signs the next install (automatic or picked).
+            val selectedLabel = certificates
+                .firstOrNull { it.id == selectedSigningCertificate }?.label
+            Text(
+                text = stringResource(
+                    if (selectedLabel != null) R.string.certificates_signing_selected
+                    else R.string.certificates_signing_auto,
+                    *(if (selectedLabel != null) arrayOf(selectedLabel) else emptyArray())
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("cert_signing_status")
+            )
 
             if (certificates.isEmpty()) {
                 Text(
@@ -726,6 +750,27 @@ private fun CertificatesCard(
                         containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
                         modifier = Modifier.testTag("cert_kind_${cert.id}")
                     )
+                    if (cert.hasPrivateKey) {
+                        // M12d: only PKCS#12 entries carry a private key and
+                        // can sign; tapping toggles the selection.
+                        if (selectedSigningCertificate == cert.id) {
+                            StatusPill(
+                                text = stringResource(R.string.certificates_signing_pill),
+                                tint = MaterialTheme.colorScheme.primary,
+                                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                                modifier = Modifier
+                                    .testTag("cert_signing_${cert.id}")
+                                    .clickable { onSelectSigning(null) }
+                            )
+                        } else {
+                            TextButton(
+                                onClick = { onSelectSigning(cert.id) },
+                                modifier = Modifier.testTag("cert_select_signing_${cert.id}")
+                            ) {
+                                Text(stringResource(R.string.certificates_use_for_signing))
+                            }
+                        }
+                    }
                     IconButton(
                         onClick = { onDelete(cert.id) },
                         modifier = Modifier.testTag("cert_delete_${cert.id}")
@@ -1034,7 +1079,9 @@ private fun AccountSignedInPreview() {
             onResetPairing = {},
             onSelectAccount = {},
             onImportCertificate = {},
-            onDeleteCertificate = {}
+            onDeleteCertificate = {},
+            selectedSigningCertificate = null,
+            onSelectSigningCertificate = {}
         )
     }
 }
@@ -1062,7 +1109,9 @@ private fun AccountSignedOutPreview() {
             onResetPairing = {},
             onSelectAccount = {},
             onImportCertificate = {},
-            onDeleteCertificate = {}
+            onDeleteCertificate = {},
+            selectedSigningCertificate = null,
+            onSelectSigningCertificate = {}
         )
     }
 }
@@ -1086,7 +1135,9 @@ private fun AccountLoadingPreview() {
             onResetPairing = {},
             onSelectAccount = {},
             onImportCertificate = {},
-            onDeleteCertificate = {}
+            onDeleteCertificate = {},
+            selectedSigningCertificate = null,
+            onSelectSigningCertificate = {}
         )
     }
 }
