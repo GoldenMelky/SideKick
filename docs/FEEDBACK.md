@@ -24,6 +24,11 @@ milestone: riepilogo.
 - **M12 (test su dispositivo)**: (1) accedi con UN account → riavvia → la sessione deve ripristinarsi (migrazione legacy automatica); (2) aggiungi un SECONDO account → in Account compare "Account registrati" → cambia account → l'account attivo cambia senza reinserire la password; (3) importa un `.p12` valido (con chiave) → compare nella card "Certificati di firma" con scadenza; importa una PEM → senza chiave; un `.p12` con password sbagliata → errore in italiano; un certificato scaduto → rifiutato; (4) seleziona un `.p12` con chiave per la firma → prova a firmare/installare (vedi limite account gratuiti sopra).
 - **M12 — nota sui test**: il test "garbage input" di `CertImportTest` accetta sia BAD_FILE sia NO_CERT: a seconda del provider X.509 attivo nella JVM i byte non-parseabili possono generare eccezione o lista vuota. Non è un bug: entrambi sono rifiuti onesti.
 
+- **M13 (app store) — nessuna sorgente preconfigurata**: l'app accetta qualsiasi URL di indice JSON in stile AltStore/Scarlet (array in cima o chiave `apps`/`data`/`results`/`items`; chiavi in camelCase o snake_case). Non ho inserito sorgenti di default perché non verificabili da qui (la ricerca web non funziona in questo ambiente): dimmi tu quali repo vuoi preconfigurare, oppure aggiungili tu dalla schermata Store (pulsante +).
+- **M13 (icone)**: le `iconURL` dell'indice NON vengono scaricate: la libreria usa l'icona incorporata nell'IPA (più affidabile). Scelta deliberata.
+- **M13 (test su dispositivo)**: (1) aggiungi una sorgente con URL non http → errore in italiano; (2) aggiungi un indice valido → "Aggiorna catalogo" mostra le app con versione e dimensione; (3) scarica un'app → snackbar "importata in libreria" e compare in App; (4) se l'indice dichiara uno sha256 sbagliato → errore "Verifica sha256 fallita" e niente import; (5) dentro la cartella dell'app importata c'è `store-origin.json` con la provenienza (non mostrata in UI, volutamente).
+- **M13 (limite)**: il download ha un tetto di 512 MB e timeout 15s/60s (connessione/lettura): IPA più grandi o server lenti vengono rifiutati con errore onesto, non silenziosi.
+
 ## Note prese al 2026-12-09 (conferme utente)
 
 - Punto 10: interpretazione (a)+(b) — rimuovere FakeSideloadCore/`-PuseFake` e i comportamenti simulati visibili.
