@@ -44,19 +44,25 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,6 +80,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.core.ConnectionType
 import com.example.core.Device
+import com.example.core.InstalledApp
 import com.example.ui.components.SideKickErrorState
 import com.example.ui.components.SideKickLoadingState
 import com.example.ui.components.StatusPill
@@ -82,6 +89,7 @@ import com.example.ui.theme.MonoCodeStyle
 import com.example.ui.theme.SideKickTheme
 import com.example.viewmodel.DeviceUiState
 import com.example.viewmodel.DeviceViewModel
+import com.example.viewmodel.InstalledAppsUiState
 
 @Composable
 fun DispositivoRoute(
@@ -90,6 +98,7 @@ fun DispositivoRoute(
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val appsState by viewModel.appsState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val udidCopiedMsg = stringResource(R.string.device_udid_copied)
 
@@ -101,6 +110,7 @@ fun DispositivoRoute(
 
     DispositivoScreen(
         uiState = uiState,
+        appsState = appsState,
         onCopyUdid = { udid ->
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             clipboard.setPrimaryClip(ClipData.newPlainText("UDID", udid))
@@ -110,6 +120,10 @@ fun DispositivoRoute(
         onDisconnectDevice = viewModel::disconnectDevice,
         onToggleDetails = viewModel::toggleDetailsExpanded,
         onMarkDevModeEnabled = viewModel::markDeveloperModeEnabled,
+        onReloadApps = viewModel::loadInstalledApps,
+        onSetShowSystemApps = viewModel::setShowSystemApps,
+        onToggleAppSelection = viewModel::toggleAppSelection,
+        onUninstallSelected = viewModel::uninstallSelectedApps,
         onSimulateConnect = { viewModel.simulateConnect(paired = true, devMode = true) },
         onSimulateUnpaired = { viewModel.simulateConnect(paired = false, devMode = false) },
         onSimulateError = viewModel::simulateError,
@@ -121,6 +135,12 @@ fun DispositivoRoute(
 @Composable
 fun DispositivoScreen(
     uiState: DeviceUiState,
+    // M8: installed-apps section (defaults keep the existing previews valid).
+    appsState: InstalledAppsUiState = InstalledAppsUiState(),
+    onReloadApps: (String) -> Unit = {},
+    onSetShowSystemApps: (String, Boolean) -> Unit = { _, _ -> },
+    onToggleAppSelection: (String) -> Unit = {},
+    onUninstallSelected: (String) -> Unit = {},
     onCopyUdid: (String) -> Unit,
     onPairDevice: (String) -> Unit,
     onDisconnectDevice: (String) -> Unit,
@@ -147,11 +167,16 @@ fun DispositivoScreen(
         )
         is DeviceUiState.Connected -> DispositivoConnectedContent(
             state = uiState,
+            appsState = appsState,
             onCopyUdid = onCopyUdid,
             onPairDevice = onPairDevice,
             onDisconnectDevice = onDisconnectDevice,
             onToggleDetails = onToggleDetails,
             onMarkDevModeEnabled = onMarkDevModeEnabled,
+            onReloadApps = onReloadApps,
+            onSetShowSystemApps = onSetShowSystemApps,
+            onToggleAppSelection = onToggleAppSelection,
+            onUninstallSelected = onUninstallSelected,
             modifier = modifier
         )
     }
@@ -160,11 +185,16 @@ fun DispositivoScreen(
 @Composable
 private fun DispositivoConnectedContent(
     state: DeviceUiState.Connected,
+    appsState: InstalledAppsUiState,
     onCopyUdid: (String) -> Unit,
     onPairDevice: (String) -> Unit,
     onDisconnectDevice: (String) -> Unit,
     onToggleDetails: () -> Unit,
     onMarkDevModeEnabled: (String) -> Unit,
+    onReloadApps: (String) -> Unit,
+    onSetShowSystemApps: (String, Boolean) -> Unit,
+    onToggleAppSelection: (String) -> Unit,
+    onUninstallSelected: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val device = state.device
@@ -256,6 +286,18 @@ private fun DispositivoConnectedContent(
                         onDisconnect = { onDisconnectDevice(device.id) }
                     )
                 }
+            }
+
+            // M8: full-width card, both layouts.
+            item {
+                InstalledAppsCard(
+                    device = device,
+                    appsState = appsState,
+                    onReloadApps = onReloadApps,
+                    onSetShowSystemApps = onSetShowSystemApps,
+                    onToggleAppSelection = onToggleAppSelection,
+                    onUninstallSelected = onUninstallSelected
+                )
             }
         }
     }
@@ -672,6 +714,223 @@ private fun CollapsibleDeviceInfoCard(
  * not expose; those fields are hidden rather than rendered as if they were
  * real values.
  */
+/**
+ * M8: "App installate" — elenco letto DAL dispositivo via installation_proxy
+ * (mai una lista finta), con selezione multipla e disinstallazione confermata.
+ *
+ * Struttura: header (titolo + filtro app di sistema + aggiorna), corpo
+ * (loading / errore / lista), barra disinstallazione. Stile Material 3 come
+ * le altre card della schermata; il dialog di conferma elenca sempre le
+ * conseguenze prima di agire.
+ */
+@Composable
+private fun InstalledAppsCard(
+    device: Device,
+    appsState: InstalledAppsUiState,
+    onReloadApps: (String) -> Unit,
+    onSetShowSystemApps: (String, Boolean) -> Unit,
+    onToggleAppSelection: (String) -> Unit,
+    onUninstallSelected: (String) -> Unit
+) {
+    val ext = LocalSideKickColors.current
+    var confirmUninstall by remember { mutableStateOf(false) }
+
+    // Initial load when the card appears; the ViewModel guards re-entries.
+    LaunchedEffect(device.id) {
+        onReloadApps(device.id)
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "App installate",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "Mostra sistema",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Switch(
+                    checked = appsState.showSystemApps,
+                    onCheckedChange = { onSetShowSystemApps(device.id, it) }
+                )
+            }
+
+            val error = appsState.lastError
+            when {
+                appsState.isLoading && appsState.apps.isEmpty() -> {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+
+                error != null && appsState.apps.isEmpty() -> {
+                    Text(
+                        text = error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ext.danger
+                    )
+                    TextButton(onClick = { onReloadApps(device.id) }) {
+                        Text("Riprova")
+                    }
+                }
+
+                appsState.apps.isEmpty() -> {
+                    Text(
+                        text = "Nessuna app trovata su questo dispositivo.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                else -> {
+                    appsState.apps.forEach { app ->
+                        InstalledAppRow(
+                            app = app,
+                            selected = app.bundleId in appsState.selectedBundleIds,
+                            enabled = !appsState.isUninstalling,
+                            onToggle = { onToggleAppSelection(app.bundleId) }
+                        )
+                    }
+
+                    HorizontalDivider()
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "${appsState.selectedBundleIds.size} selezionate",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FilledTonalButton(
+                            enabled = appsState.selectedBundleIds.isNotEmpty() &&
+                                !appsState.isUninstalling,
+                            onClick = { confirmUninstall = true }
+                        ) {
+                            if (appsState.isUninstalling) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Text("Disinstalla")
+                            }
+                        }
+                    }
+                }
+            }
+
+            TextButton(
+                onClick = { onReloadApps(device.id) },
+                enabled = !appsState.isLoading && !appsState.isUninstalling
+            ) {
+                Text("Aggiorna dal dispositivo")
+            }
+        }
+    }
+
+    if (confirmUninstall) {
+        val count = appsState.selectedBundleIds.size
+        AlertDialog(
+            onDismissRequest = {
+                if (!appsState.isUninstalling) confirmUninstall = false
+            },
+            title = { Text("Disinstallare le app selezionate?") },
+            text = {
+                Text(
+                    "Verranno disinstallate $count app da \"${device.name}\". " +
+                        "I dati delle app non vengono rimossi."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmUninstall = false
+                    onUninstallSelected(device.id)
+                }) {
+                    Text("Disinstalla", color = ext.danger)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmUninstall = false }) {
+                    Text("Annulla")
+                }
+            }
+        )
+    }
+}
+
+/** Una riga della lista: checkbox di selezione + nome + bundle id + meta. */
+@Composable
+private fun InstalledAppRow(
+    app: InstalledApp,
+    selected: Boolean,
+    enabled: Boolean,
+    onToggle: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Checkbox(
+            checked = selected,
+            enabled = enabled,
+            onCheckedChange = { onToggle() }
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = app.displayName.ifBlank { app.bundleId },
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = app.bundleId,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (app.version.isNotBlank()) {
+            Text(
+                text = app.version,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.width(8.dp))
+        }
+        if (app.applicationType.isNotBlank() && app.applicationType != "User") {
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.surfaceVariant
+            ) {
+                Text(
+                    text = app.applicationType,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+        }
+    }
+}
+
 private fun isSentinelText(value: String): Boolean = value.isBlank() || value == "N/D"
 
 @Composable
