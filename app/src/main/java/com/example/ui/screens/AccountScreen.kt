@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LockReset
 import androidx.compose.material.icons.filled.Share
@@ -56,6 +57,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -69,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.core.AccountType
+import com.example.core.AppleAccountSummary
 import com.example.core.AppleAccount
 import com.example.core.LogLevel
 import com.example.ui.components.SectionHeader
@@ -119,6 +122,7 @@ fun AccountRoute(
         },
         onRegenerateCert = viewModel::regenerateCertificate,
         onResetPairing = viewModel::resetPairingFiles,
+        onSelectAccount = viewModel::selectAccount,
         modifier = modifier
     )
 }
@@ -137,6 +141,7 @@ fun AccountScreen(
     onExportLogs: () -> Unit,
     onRegenerateCert: () -> Unit,
     onResetPairing: () -> Unit,
+    onSelectAccount: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     if (uiState.isLoading) {
@@ -229,6 +234,13 @@ fun AccountScreen(
                                 onLogin = onLogin,
                                 onLogout = onLogout
                             )
+                            // M12: switcher shown only with 2+ accounts.
+                            if (uiState.accounts.size > 1) {
+                                AccountsCard(
+                                    accounts = uiState.accounts,
+                                    onSelectAccount = onSelectAccount
+                                )
+                            }
                             AnisetteServerCard(
                                 initialUrl = uiState.anisetteUrl,
                                 status = uiState.anisetteStatus,
@@ -264,6 +276,15 @@ fun AccountScreen(
                         onLogin = onLogin,
                         onLogout = onLogout
                     )
+                }
+                // M12: switcher shown only with 2+ accounts.
+                if (uiState.accounts.size > 1) {
+                    item {
+                        AccountsCard(
+                            accounts = uiState.accounts,
+                            onSelectAccount = onSelectAccount
+                        )
+                    }
                 }
                 item {
                     AnisetteServerCard(
@@ -488,6 +509,74 @@ private fun AppleAccountCard(
                         Spacer(modifier = Modifier.width(8.dp))
                     }
                     Text(stringResource(R.string.account_btn_login))
+                }
+            }
+        }
+    }
+}
+
+/**
+ * M12: registered Apple accounts with a switch action. Visible only when
+ * more than one account is registered (see AccountScreen call sites).
+ */
+@Composable
+private fun AccountsCard(
+    accounts: List<AppleAccountSummary>,
+    onSelectAccount: (String) -> Unit
+) {
+    Card(
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.People,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = stringResource(R.string.account_accounts_section),
+                    style = MaterialTheme.typography.titleMedium
+                )
+            }
+            accounts.forEach { account ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = account.email,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (account.isActive) {
+                        StatusPill(
+                            text = stringResource(R.string.account_active_pill),
+                            tint = MaterialTheme.colorScheme.primary,
+                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                            modifier = Modifier.testTag("account_active_${account.email}")
+                        )
+                    } else {
+                        TextButton(
+                            onClick = { onSelectAccount(account.email) },
+                            modifier = Modifier.testTag("account_select_${account.email}")
+                        ) {
+                            Text(stringResource(R.string.account_switch_action))
+                        }
+                    }
                 }
             }
         }
@@ -778,7 +867,8 @@ private fun AccountSignedInPreview() {
             onClearCache = {},
             onExportLogs = {},
             onRegenerateCert = {},
-            onResetPairing = {}
+            onResetPairing = {},
+            onSelectAccount = {}
         )
     }
 }
@@ -803,7 +893,8 @@ private fun AccountSignedOutPreview() {
             onClearCache = {},
             onExportLogs = {},
             onRegenerateCert = {},
-            onResetPairing = {}
+            onResetPairing = {},
+            onSelectAccount = {}
         )
     }
 }
@@ -824,7 +915,8 @@ private fun AccountLoadingPreview() {
             onClearCache = {},
             onExportLogs = {},
             onRegenerateCert = {},
-            onResetPairing = {}
+            onResetPairing = {},
+            onSelectAccount = {}
         )
     }
 }

@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.AppleAccount
+import com.example.core.AppleAccountSummary
 import com.example.core.SimulationControls
 import kotlinx.coroutines.flow.flowOf
 import com.example.core.LogLevel
@@ -39,7 +40,9 @@ data class AccountUiState(
     val anisetteMessage: String? = null,
     val logLevel: LogLevel = LogLevel.INFO,
     val simulateRandomErrors: Boolean = true,
-    val isBusyAdvancedAction: Boolean = false
+    val isBusyAdvancedAction: Boolean = false,
+    /** M12: registered Apple accounts for the switcher section. */
+    val accounts: List<AppleAccountSummary> = emptyList()
 )
 
 class AccountViewModel(
@@ -91,6 +94,8 @@ class AccountViewModel(
         state.copy(isBusyAdvancedAction = busy)
     }.combine(restoreStatus?.isRestoringSession ?: flowOf(false)) { state, restoring ->
         state.copy(isRestoringSession = restoring)
+    }.combine(core.accounts) { state, accounts ->
+        state.copy(accounts = accounts)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -130,6 +135,18 @@ class AccountViewModel(
         _showTwoFactor.value = false
         pendingTwoFactorDeferred?.complete("")
         pendingTwoFactorDeferred = null
+    }
+
+    /** M12: switch the active account (restores its saved session). */
+    fun selectAccount(email: String) {
+        viewModelScope.launch {
+            val result = core.selectAccount(email)
+            result.onFailure { err ->
+                _events.emit(err.message ?: appContext.getString(R.string.vm_err_switch_account))
+            }.onSuccess {
+                _events.emit(appContext.getString(R.string.account_switch_done, email))
+            }
+        }
     }
 
     fun logout() {
