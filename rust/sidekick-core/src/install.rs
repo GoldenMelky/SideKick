@@ -28,6 +28,7 @@ use std::path::{Path, PathBuf};
 use isideload::auth::apple_account::AppleAccount;
 use isideload::dev::certificates::DevelopmentCertificate;
 use isideload::dev::developer_session::DeveloperSession;
+use isideload::dev::teams::TeamsApi;
 use isideload::dev::devices::DevicesApi;
 use isideload::sideload::builder::{
     ExtensionsBehavior, ExtensionsBehaviorSelection, MaxCertsBehavior, SideloaderBuilder,
@@ -410,6 +411,83 @@ pub fn sign_only_app(
     // it from here (zips + exports, then deletes).
     log::info!("firma completata: {}", result.display());
     Ok(result.to_string_lossy().into_owned())
+}
+
+// ---------------------------------------------------------------------------
+// FFI entry: export the signing identity (M15)
+// ---------------------------------------------------------------------------
+
+/// M15: the account's signing identity, exported for external tooling
+/// (AltStore / SideStore / LiveContainer). Hand-written struct + UDL
+/// dictionary, same pattern as [`SigningIdentity`].
+#[derive(Debug, Clone)]
+pub struct ExportedIdentity {
+    /// PKCS#12 archive: certificate + RSA private key.
+    pub p12: Vec<u8>,
+    /// Archive password: the machine id (vendored `as_p12` convention,
+    /// what AltStore/SideStore expect on import).
+    pub password: String,
+    /// Certificate serial number (uppercase, leading zeros trimmed).
+    pub serial_number: String,
+    /// Certificate expiry, formatted from the X.509 validity.
+    pub not_after: String,
+    /// Apple ID the identity belongs to.
+    pub apple_id: String,
+}
+
+/// M15: exports the active account's Apple signing identity as a PKCS#12
+/// archive — the same identity `sign_only_app` would use when no imported
+/// certificate is selected. Blocking; requires a saved session. The export
+/// resolves the identity exactly like a signing run (same pinned
+/// `MaxCertsBehavior::Revoke`), so it may create/revoke portal
+/// certificates: it is a user action only, never automatic.
+pub fn export_signing_identity(
+    session_blob: Vec<u8>,
+    anisette_url: String,
+    storage_dir: String,
+    vault: Box<dyn VaultBridge>,
+) -> Result<ExportedIdentity, SidekickError> {
+    #[cfg(target_os = "android")]
+    crate::init_logging();
+
+    crate::apple_auth::init_tls()?;
+    let _auth = crate::apple_auth::lock_auth();
+    let _vault = VaultGuard::install(vault);
+
+    crate::apple_auth::runtime()
+        .block_on(async {
+            let (mut account, email) = restore_account(&session_blob, &anisette_url, &storage_dir)
+                .await
+                .context("restore account")?;
+            let mut dev_session = DeveloperSession::from_account(&mut account).await?;
+            // Same team choice as `build_sideloader` (TeamSelection::First).
+            let team = dev_session
+                .list_teams()
+                .await?
+                .into_iter()
+                .next()
+                .ok_or_else(|| report!("No developer teams available"))?;
+            let max_certs =
+                MaxCertsBehavior::<fn(Vec<DevelopmentCertificate>) -> NoopCertsFuture>::Revoke;
+            let identity = isideload::sideload::cert_identity::CertificateIdentity::retrieve(
+                "SideKick",
+                &email,
+                &mut dev_session,
+                &team,
+                &VaultStorage,
+                &max_certs,
+            )
+            .await?;
+            let p12 = identity.as_p12(&identity.machine_id).await?;
+            Ok(ExportedIdentity {
+                serial_number: identity.get_serial_number(),
+                not_after: identity.certificate.tbs_certificate.validity.not_after.to_string(),
+                password: identity.machine_id.clone(),
+                apple_id: email,
+                p12,
+            })
+        })
+        .map_err(|e| map_isideload_report(&e))
 }
 
 // ---------------------------------------------------------------------------

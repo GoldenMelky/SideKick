@@ -110,6 +110,20 @@ namespace sidekick {
         SigningIdentity? signing_identity
     );
 
+    /// M15: exports the active account's Apple signing identity (the same
+    /// one `sign_only_app` would use when no imported certificate is
+    /// selected) as a PKCS#12 archive. The password is the machine id
+    /// (AltStore/SideStore convention). Requires a saved session; may
+    /// create/revoke portal certificates like a signing run, so it is a
+    /// user action only.
+    [Throws=SidekickError]
+    ExportedIdentity export_signing_identity(
+        bytes session_blob,
+        string anisette_url,
+        string storage_dir,
+        VaultBridge vault
+    );
+
     /// Parses an IPA: display name, bundle id, version, build, minimum iOS
     /// version, size and the largest bundled icon converted to a standard
     /// PNG (empty when the app only has `Assets.car` icons). Read-only.
@@ -228,6 +242,17 @@ dictionary InstalledApp {
 dictionary SigningIdentity {
     bytes p12;
     string password;
+};
+
+/// M15: signing identity exported as a PKCS#12 for external tooling
+/// (AltStore / SideStore / LiveContainer): archive bytes + password
+/// (the machine id), serial number, expiry and owning Apple ID.
+dictionary ExportedIdentity {
+    bytes p12;
+    string password;
+    string serial_number;
+    string not_after;
+    string apple_id;
 };
 
 interface DeviceHandle {
