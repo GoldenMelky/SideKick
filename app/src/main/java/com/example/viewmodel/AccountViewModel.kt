@@ -3,8 +3,10 @@ package com.example.viewmodel
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import android.net.Uri
 import com.example.core.AppleAccount
 import com.example.core.AppleAccountSummary
+import com.example.core.ImportedCertificate
 import com.example.core.SimulationControls
 import kotlinx.coroutines.flow.flowOf
 import com.example.core.LogLevel
@@ -42,7 +44,9 @@ data class AccountUiState(
     val simulateRandomErrors: Boolean = true,
     val isBusyAdvancedAction: Boolean = false,
     /** M12: registered Apple accounts for the switcher section. */
-    val accounts: List<AppleAccountSummary> = emptyList()
+    val accounts: List<AppleAccountSummary> = emptyList(),
+    /** M12c: user-imported signing certificates. */
+    val importedCertificates: List<ImportedCertificate> = emptyList()
 )
 
 class AccountViewModel(
@@ -96,6 +100,8 @@ class AccountViewModel(
         state.copy(isRestoringSession = restoring)
     }.combine(core.accounts) { state, accounts ->
         state.copy(accounts = accounts)
+    }.combine(core.importedCertificates) { state, certs ->
+        state.copy(importedCertificates = certs)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -145,6 +151,28 @@ class AccountViewModel(
                 _events.emit(err.message ?: appContext.getString(R.string.vm_err_switch_account))
             }.onSuccess {
                 _events.emit(appContext.getString(R.string.account_switch_done, email))
+            }
+        }
+    }
+
+    /** M12c: imports a signing certificate (.p12/.pfx or PEM chain). */
+    fun importCertificate(uri: Uri, password: String) {
+        viewModelScope.launch {
+            core.importCertificate(uri, password).onSuccess { cert ->
+                _events.emit(appContext.getString(R.string.certificates_import_done, cert.label))
+            }.onFailure { err ->
+                _events.emit(err.message ?: appContext.getString(R.string.vm_err_import_cert))
+            }
+        }
+    }
+
+    /** M12c: removes an imported certificate from the library. */
+    fun deleteCertificate(id: String) {
+        viewModelScope.launch {
+            core.deleteImportedCertificate(id).onSuccess {
+                _events.emit(appContext.getString(R.string.certificates_delete_done))
+            }.onFailure { err ->
+                _events.emit(err.message ?: appContext.getString(R.string.vm_err_import_cert))
             }
         }
     }

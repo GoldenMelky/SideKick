@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Dns
@@ -72,6 +76,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.core.AccountType
 import com.example.core.AppleAccountSummary
+import com.example.core.ImportedCertificate
 import com.example.core.AppleAccount
 import com.example.core.LogLevel
 import com.example.ui.components.SectionHeader
@@ -82,6 +87,8 @@ import com.example.ui.theme.LocalSideKickColors
 import com.example.ui.theme.MonoCodeStyle
 import com.example.ui.theme.SideKickTheme
 import com.example.viewmodel.AccountUiState
+import java.text.DateFormat
+import java.util.Date
 import com.example.viewmodel.AccountViewModel
 import com.example.viewmodel.AnisetteTestStatus
 
@@ -94,6 +101,48 @@ fun AccountRoute(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val exportedMsg = stringResource(R.string.account_logs_exported)
+
+    // M12c: certificate import. PKCS#12 files need a password dialog;
+    // PEM/DER chains are imported directly (no password involved).
+    var pendingCertUri by remember { mutableStateOf<Uri?>(null) }
+    val certPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val ext = uri.lastPathSegment?.substringAfterLast('.', "")?.lowercase()
+            if (ext == "p12" || ext == "pfx") {
+                pendingCertUri = uri
+            } else {
+                viewModel.importCertificate(uri, "")
+            }
+        }
+    }
+    pendingCertUri?.let { uri ->
+        var password by remember(uri) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { pendingCertUri = null },
+            title = { Text(stringResource(R.string.cert_password_title)) },
+            text = {
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    singleLine = true,
+                    placeholder = { Text(stringResource(R.string.cert_password_title)) }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.importCertificate(uri, password)
+                    pendingCertUri = null
+                }) { Text(stringResource(R.string.cert_password_confirm)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingCertUri = null }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
 
     LaunchedEffect(viewModel) {
         viewModel.events.collect { msg ->
@@ -123,6 +172,8 @@ fun AccountRoute(
         onRegenerateCert = viewModel::regenerateCertificate,
         onResetPairing = viewModel::resetPairingFiles,
         onSelectAccount = viewModel::selectAccount,
+        onImportCertificate = { certPicker.launch(arrayOf("*/*")) },
+        onDeleteCertificate = viewModel::deleteCertificate,
         modifier = modifier
     )
 }
@@ -142,6 +193,8 @@ fun AccountScreen(
     onRegenerateCert: () -> Unit,
     onResetPairing: () -> Unit,
     onSelectAccount: (String) -> Unit,
+    onImportCertificate: () -> Unit,
+    onDeleteCertificate: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     if (uiState.isLoading) {
@@ -247,6 +300,11 @@ fun AccountScreen(
                                 statusMessage = uiState.anisetteMessage,
                                 onTest = onTestAnisette
                             )
+                            CertificatesCard(
+                                certificates = uiState.importedCertificates,
+                                onImport = onImportCertificate,
+                                onDelete = onDeleteCertificate
+                            )
                         }
                         Column(
                             modifier = Modifier.weight(1f),
@@ -292,6 +350,13 @@ fun AccountScreen(
                         status = uiState.anisetteStatus,
                         statusMessage = uiState.anisetteMessage,
                         onTest = onTestAnisette
+                    )
+                }
+                item {
+                    CertificatesCard(
+                        certificates = uiState.importedCertificates,
+                        onImport = onImportCertificate,
+                        onDelete = onDeleteCertificate
                     )
                 }
                 item {
@@ -583,6 +648,105 @@ private fun AccountsCard(
     }
 }
 
+/**
+ * M12c: library of user-imported signing certificates (.p12/.pfx with
+ * private key, or PEM chains). The list shows label, expiry and key
+ * availability; the payload stays encrypted in the Keystore vault.
+ */
+@Composable
+private fun CertificatesCard(
+    certificates: List<ImportedCertificate>,
+    onImport: () -> Unit,
+    onDelete: (String) -> Unit
+) {
+    Card(
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Key,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = stringResource(R.string.certificates_section),
+                    style = MaterialTheme.typography.titleMedium
+                )
+            }
+
+            if (certificates.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.certificates_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            certificates.forEach { cert ->
+                val dateText = remember(cert.notAfterMs) {
+                    DateFormat.getDateInstance().format(Date(cert.notAfterMs))
+                }
+                val expiresText = stringResource(R.string.certificates_expires, dateText)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = cert.label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("cert_label_${cert.id}")
+                        )
+                        Text(
+                            text = expiresText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    StatusPill(
+                        text = stringResource(
+                            if (cert.hasPrivateKey) R.string.certificates_has_key
+                            else R.string.certificates_no_key
+                        ),
+                        tint = MaterialTheme.colorScheme.secondary,
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
+                        modifier = Modifier.testTag("cert_kind_${cert.id}")
+                    )
+                    IconButton(
+                        onClick = { onDelete(cert.id) },
+                        modifier = Modifier.testTag("cert_delete_${cert.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Delete,
+                            contentDescription = stringResource(R.string.certificates_delete)
+                        )
+                    }
+                }
+            }
+
+            OutlinedButton(onClick = onImport, modifier = Modifier.testTag("cert_import")) {
+                Icon(imageVector = Icons.Filled.Key, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(stringResource(R.string.certificates_import))
+            }
+        }
+    }
+}
+
 @Composable
 private fun AnisetteServerCard(
     initialUrl: String,
@@ -868,7 +1032,9 @@ private fun AccountSignedInPreview() {
             onExportLogs = {},
             onRegenerateCert = {},
             onResetPairing = {},
-            onSelectAccount = {}
+            onSelectAccount = {},
+            onImportCertificate = {},
+            onDeleteCertificate = {}
         )
     }
 }
@@ -894,7 +1060,9 @@ private fun AccountSignedOutPreview() {
             onExportLogs = {},
             onRegenerateCert = {},
             onResetPairing = {},
-            onSelectAccount = {}
+            onSelectAccount = {},
+            onImportCertificate = {},
+            onDeleteCertificate = {}
         )
     }
 }
@@ -916,7 +1084,9 @@ private fun AccountLoadingPreview() {
             onExportLogs = {},
             onRegenerateCert = {},
             onResetPairing = {},
-            onSelectAccount = {}
+            onSelectAccount = {},
+            onImportCertificate = {},
+            onDeleteCertificate = {}
         )
     }
 }
