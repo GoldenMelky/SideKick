@@ -270,6 +270,7 @@
     <string name="cert_password_title">Password del file .p12/.pfx</string>
     <string name="cert_password_confirm">Importa</string>
     <string name="vm_err_import_cert">Importazione certificato fallita</string>
+    <string name="vm_err_cert_source">Operazione sui certificati enterprise fallita</string>
     <string name="core_err_cert_not_signable">Solo i file .p12 con chiave privata possono essere usati per firmare.</string>
     <string name="certificates_use_for_signing">Usa per la firma</string>
     <string name="certificates_signing_pill">Firma</string>
@@ -299,6 +300,15 @@
     <string name="core_err_store_index_bad">Formato dell\'indice non riconosciuto.</string>
     <string name="core_err_store_download">Download fallito.</string>
     <string name="core_err_store_checksum_mismatch">Verifica sha256 fallita: il file non corrisponde all\'indice.</string>
+    <!-- M14: remote enterprise certificate sources -->
+    <string name="certificates_remote_section">Certificati enterprise</string>
+    <string name="certificates_remote_hint">Sorgenti remote di certificati enterprise (repo GitHub o indice JSON). Apple revoca spesso questi certificati: l\'import non garantisce la firma.</string>
+    <string name="certificates_remote_empty_sources">Nessuna sorgente. Aggiungi un repo GitHub o l\'URL di un indice JSON di certificati.</string>
+    <string name="certificates_remote_none">Nessun certificato in questa sorgente.</string>
+    <string name="certificates_remote_import">Importa</string>
+    <string name="certificates_remote_refresh">Aggiorna</string>
+    <string name="certificates_remote_source_url">URL del repo GitHub o indice JSON</string>
+    <string name="core_err_cert_password_fetch">Impossibile scaricare la password del certificato.</string>
     <string name="export_identity_title">Esporta identità di firma</string>
     <string name="export_identity_desc">Salva il certificato Apple come file .p12 (certificato + chiave privata) per usarlo in AltStore, SideStore o LiveContainer.</string>
     <string name="export_identity_button">Esporta .p12</string>

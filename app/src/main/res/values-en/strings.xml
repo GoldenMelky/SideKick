@@ -270,6 +270,7 @@
     <string name="cert_password_title">Password for the .p12/.pfx file</string>
     <string name="cert_password_confirm">Import</string>
     <string name="vm_err_import_cert">Certificate import failed</string>
+    <string name="vm_err_cert_source">Enterprise certificate operation failed</string>
     <string name="core_err_cert_not_signable">Only .p12 files with a private key can be used for signing.</string>
     <string name="certificates_use_for_signing">Use for signing</string>
     <string name="certificates_signing_pill">Signing</string>
@@ -299,6 +300,15 @@
     <string name="core_err_store_index_bad">Unrecognized index format.</string>
     <string name="core_err_store_download">Download failed.</string>
     <string name="core_err_store_checksum_mismatch">sha256 check failed: the file does not match the index.</string>
+    <!-- M14: remote enterprise certificate sources -->
+    <string name="certificates_remote_section">Enterprise certificates</string>
+    <string name="certificates_remote_hint">Remote enterprise certificate sources (GitHub repo or JSON index). Apple often revokes these certificates: importing one does not guarantee signing.</string>
+    <string name="certificates_remote_empty_sources">No source yet. Add a GitHub repository or the URL of a certificate JSON index.</string>
+    <string name="certificates_remote_none">No certificate in this source.</string>
+    <string name="certificates_remote_import">Import</string>
+    <string name="certificates_remote_refresh">Refresh</string>
+    <string name="certificates_remote_source_url">GitHub repository or JSON index URL</string>
+    <string name="core_err_cert_password_fetch">Could not fetch the certificate password.</string>
     <string name="export_identity_title">Export signing identity</string>
     <string name="export_identity_desc">Save the Apple certificate as a .p12 file (certificate + private key) to use it in AltStore, SideStore or LiveContainer.</string>
     <string name="export_identity_button">Export .p12</string>

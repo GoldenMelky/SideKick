@@ -8,6 +8,8 @@ import com.example.core.AppleAccount
 import com.example.core.AppleAccountSummary
 import com.example.core.ExportedIdentity
 import com.example.core.ImportedCertificate
+import com.example.core.RemoteCertificate
+import com.example.core.StoreSource
 import kotlinx.coroutines.flow.flowOf
 import com.example.core.LogLevel
 import com.example.core.SessionRestoreStatus
@@ -48,7 +50,15 @@ data class AccountUiState(
     /** M12c: user-imported signing certificates. */
     val importedCertificates: List<ImportedCertificate> = emptyList(),
     /** M12d: certificate picked for signing (null = automatic Apple flow). */
-    val selectedSigningCertificate: String? = null
+    val selectedSigningCertificate: String? = null,
+    /** M14: registered remote certificate sources. */
+    val certificateSources: List<StoreSource> = emptyList(),
+    /** M14: remote certificates listed per source id (last refresh). */
+    val remoteCerts: Map<String, List<RemoteCertificate>> = emptyMap(),
+    /** M14: source id currently being refreshed (null when idle). */
+    val refreshingCertSourceId: String? = null,
+    /** M14: remote certificate id currently being imported (null when idle). */
+    val importingRemoteCertId: String? = null
 )
 
 class AccountViewModel(
@@ -59,6 +69,12 @@ class AccountViewModel(
     private val _isLoggingIn = MutableStateFlow(false)
     private val _showTwoFactor = MutableStateFlow(false)
     private val _anisetteStatus = MutableStateFlow(AnisetteTestStatus.IDLE)
+
+    // M14: remote certificate lists, keyed by source id (last refresh).
+    // Declared before `uiState` because the combine chain reads them.
+    private val _remoteCerts = MutableStateFlow<Map<String, List<RemoteCertificate>>>(emptyMap())
+    private val _refreshingCertSourceId = MutableStateFlow<String?>(null)
+    private val _importingRemoteCertId = MutableStateFlow<String?>(null)
     private val _anisetteMsg = MutableStateFlow<String?>(null)
     private val _isBusyAdvanced = MutableStateFlow(false)
     private val restoreStatus = core as? SessionRestoreStatus
@@ -103,6 +119,14 @@ class AccountViewModel(
         state.copy(importedCertificates = certs)
     }.combine(core.selectedSigningCertificate) { state, selected ->
         state.copy(selectedSigningCertificate = selected)
+    }.combine(core.certificateSources) { state, sources ->
+        state.copy(certificateSources = sources)
+    }.combine(_remoteCerts) { state, certs ->
+        state.copy(remoteCerts = certs)
+    }.combine(_refreshingCertSourceId) { state, refreshingId ->
+        state.copy(refreshingCertSourceId = refreshingId)
+    }.combine(_importingRemoteCertId) { state, importingId ->
+        state.copy(importingRemoteCertId = importingId)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -164,6 +188,59 @@ class AccountViewModel(
             }.onFailure { err ->
                 _events.emit(err.message ?: appContext.getString(R.string.vm_err_import_cert))
             }
+        }
+    }
+
+    // ---- M14: remote enterprise certificate sources ----
+
+    fun addCertificateSource(name: String, url: String) {
+        viewModelScope.launch {
+            core.addCertificateSource(name, url)
+                .onSuccess { source ->
+                    _events.emit(appContext.getString(R.string.store_source_added, source.name))
+                }.onFailure { err ->
+                    _events.emit(err.message ?: appContext.getString(R.string.vm_err_cert_source))
+                }
+        }
+    }
+
+    fun removeCertificateSource(id: String) {
+        viewModelScope.launch {
+            core.removeCertificateSource(id)
+                .onSuccess {
+                    _remoteCerts.value = _remoteCerts.value - id
+                    _events.emit(appContext.getString(R.string.store_source_removed))
+                }.onFailure { err ->
+                    _events.emit(err.message ?: appContext.getString(R.string.vm_err_cert_source))
+                }
+        }
+    }
+
+    /** Lists the certificates published by [sourceId] under its card. */
+    fun refreshCertificates(sourceId: String) {
+        viewModelScope.launch {
+            _refreshingCertSourceId.value = sourceId
+            core.refreshCertificateSource(sourceId)
+                .onSuccess { certs ->
+                    _remoteCerts.value = _remoteCerts.value + (sourceId to certs)
+                }.onFailure { err ->
+                    _events.emit(err.message ?: appContext.getString(R.string.vm_err_cert_source))
+                }
+            _refreshingCertSourceId.value = null
+        }
+    }
+
+    /** Downloads + imports one remote certificate into the local library. */
+    fun importRemoteCertificate(certificate: RemoteCertificate) {
+        viewModelScope.launch {
+            _importingRemoteCertId.value = certificate.id
+            core.importRemoteCertificate(certificate)
+                .onSuccess { cert ->
+                    _events.emit(appContext.getString(R.string.certificates_import_done, cert.label))
+                }.onFailure { err ->
+                    _events.emit(err.message ?: appContext.getString(R.string.vm_err_cert_source))
+                }
+            _importingRemoteCertId.value = null
         }
     }
 

@@ -28,7 +28,9 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.People
@@ -80,6 +82,8 @@ import com.example.core.AccountType
 import com.example.core.ExportedIdentity
 import com.example.core.AppleAccountSummary
 import com.example.core.ImportedCertificate
+import com.example.core.RemoteCertificate
+import com.example.core.StoreSource
 import com.example.core.AppleAccount
 import com.example.core.LogLevel
 import com.example.ui.components.SectionHeader
@@ -201,6 +205,10 @@ fun AccountRoute(
         onDeleteCertificate = viewModel::deleteCertificate,
         selectedSigningCertificate = uiState.selectedSigningCertificate,
         onSelectSigningCertificate = viewModel::selectSigningCertificate,
+        onAddCertificateSource = viewModel::addCertificateSource,
+        onRemoveCertificateSource = viewModel::removeCertificateSource,
+        onRefreshCertificates = viewModel::refreshCertificates,
+        onImportRemoteCertificate = viewModel::importRemoteCertificate,
         modifier = modifier
     )
 }
@@ -224,6 +232,11 @@ fun AccountScreen(
     selectedSigningCertificate: String?,
     onSelectSigningCertificate: (String?) -> Unit,
     onExportIdentity: () -> Unit = {},
+    // M14: remote enterprise certificate sources.
+    onAddCertificateSource: (String, String) -> Unit = { _, _ -> },
+    onRemoveCertificateSource: (String) -> Unit = {},
+    onRefreshCertificates: (String) -> Unit = {},
+    onImportRemoteCertificate: (RemoteCertificate) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (uiState.isLoading) {
@@ -336,6 +349,17 @@ fun AccountScreen(
                                 onDelete = onDeleteCertificate,
                                 onSelectSigning = onSelectSigningCertificate
                             )
+                            // M14: remote enterprise certificate sources.
+                            RemoteCertificatesCard(
+                                sources = uiState.certificateSources,
+                                remoteCerts = uiState.remoteCerts,
+                                refreshingSourceId = uiState.refreshingCertSourceId,
+                                importingCertId = uiState.importingRemoteCertId,
+                                onAddSource = onAddCertificateSource,
+                                onRemoveSource = onRemoveCertificateSource,
+                                onRefresh = onRefreshCertificates,
+                                onImport = onImportRemoteCertificate
+                            )
                             // M15: export the Apple signing identity as .p12.
                             ExportIdentityCard(
                                 enabled = uiState.account != null,
@@ -393,6 +417,19 @@ fun AccountScreen(
                         onImport = onImportCertificate,
                         onDelete = onDeleteCertificate,
                         onSelectSigning = onSelectSigningCertificate
+                    )
+                }
+                // M14: remote enterprise certificate sources.
+                item {
+                    RemoteCertificatesCard(
+                        sources = uiState.certificateSources,
+                        remoteCerts = uiState.remoteCerts,
+                        refreshingSourceId = uiState.refreshingCertSourceId,
+                        importingCertId = uiState.importingRemoteCertId,
+                        onAddSource = onAddCertificateSource,
+                        onRemoveSource = onRemoveCertificateSource,
+                        onRefresh = onRefreshCertificates,
+                        onImport = onImportRemoteCertificate
                     )
                 }
                 // M15: export the Apple signing identity as .p12.
@@ -1275,6 +1312,226 @@ private fun ExportIdentityDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text(stringResource(R.string.export_cancel))
+            }
+        }
+    )
+}
+
+/**
+ * M14: remote enterprise certificate sources. Mirrors the store source
+ * card (StoreScreen): add/remove sources, refresh to list the certificates
+ * a source publishes, import to add the picked p12 to the local
+ * certificate library (the core handles the transient password download).
+ */
+@Composable
+private fun RemoteCertificatesCard(
+    sources: List<StoreSource>,
+    remoteCerts: Map<String, List<RemoteCertificate>>,
+    refreshingSourceId: String?,
+    importingCertId: String?,
+    onAddSource: (String, String) -> Unit,
+    onRemoveSource: (String) -> Unit,
+    onRefresh: (String) -> Unit,
+    onImport: (RemoteCertificate) -> Unit
+) {
+    var showAddDialog by remember { mutableStateOf(false) }
+    Card(
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Header row, same visual language as the other account cards.
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.VerifiedUser,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = stringResource(R.string.certificates_remote_section),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = { showAddDialog = true }) {
+                    Icon(
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = stringResource(R.string.store_add_source)
+                    )
+                }
+            }
+
+            // Honest warning: public enterprise certs are revoked a lot.
+            Text(
+                text = stringResource(R.string.certificates_remote_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            if (sources.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.certificates_remote_empty_sources),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    sources.forEach { source ->
+                        RemoteCertificateSourceRow(
+                            source = source,
+                            certs = remoteCerts[source.id],
+                            isRefreshing = refreshingSourceId == source.id,
+                            isImporting = importingCertId != null,
+                            onRemove = { onRemoveSource(source.id) },
+                            onRefresh = { onRefresh(source.id) },
+                            onImport = onImport
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAddDialog) {
+        AddCertificateSourceDialog(
+            onDismiss = { showAddDialog = false },
+            onAdd = { name, url ->
+                onAddSource(name, url)
+                showAddDialog = false
+            }
+        )
+    }
+}
+
+/** One registered source: name/url, refresh + remove actions, cert list. */
+@Composable
+private fun RemoteCertificateSourceRow(
+    source: StoreSource,
+    /** Null until the first successful refresh of this source. */
+    certs: List<RemoteCertificate>?,
+    isRefreshing: Boolean,
+    isImporting: Boolean,
+    onRemove: () -> Unit,
+    onRefresh: () -> Unit,
+    onImport: (RemoteCertificate) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = source.name.ifBlank { source.url },
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = source.url,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(onClick = onRefresh, enabled = !isRefreshing) {
+                if (isRefreshing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.Refresh,
+                        contentDescription = stringResource(R.string.certificates_remote_refresh)
+                    )
+                }
+            }
+            IconButton(onClick = onRemove) {
+                Icon(
+                    imageVector = Icons.Filled.Delete,
+                    contentDescription = stringResource(R.string.store_remove_source)
+                )
+            }
+        }
+
+        // The refreshed list appears under the source it belongs to.
+        if (certs != null) {
+            if (certs.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.certificates_remote_none),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                certs.forEach { cert ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = cert.label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        TextButton(onClick = { onImport(cert) }, enabled = !isImporting) {
+                            Text(stringResource(R.string.certificates_remote_import))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** M14: add-source dialog, same shape as the store one (name + URL). */
+@Composable
+private fun AddCertificateSourceDialog(
+    onDismiss: () -> Unit,
+    onAdd: (name: String, url: String) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var url by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.store_add_source)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text(stringResource(R.string.store_source_name)) },
+                    singleLine = true
+                )
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    label = { Text(stringResource(R.string.certificates_remote_source_url)) },
+                    singleLine = true
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onAdd(name.trim(), url.trim()) }) {
+                Text(stringResource(R.string.store_add))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.store_cancel))
             }
         }
     )
