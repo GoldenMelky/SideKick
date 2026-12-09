@@ -672,6 +672,13 @@ class FakeSideloadCore : SideloadCore, SimulationControls {
     override suspend fun uninstallApp(deviceId: String, bundleId: String): Result<Unit> =
         Result.success(Unit)
 
+    // M11: empty cache in the Fake (no real device to look up). Removed in M16.
+    override val installedBundles: StateFlow<Map<String, Set<String>>> =
+        MutableStateFlow(emptyMap())
+
+    override suspend fun refreshInstalledBundles(deviceId: String): Result<Int> =
+        Result.success(0)
+
     override suspend fun setDeviceAutoRefresh(deviceId: String, enabled: Boolean): Result<Unit> {
         _devices.update { list ->
             list.map { if (it.id == deviceId) it.copy(autoRefreshEnabled = enabled) else it }

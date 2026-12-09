@@ -58,6 +58,22 @@ interface SideloadCore {
     /** Disinstalla un'app dal dispositivo. I dati dell'app non vengono rimossi. */
     suspend fun uninstallApp(deviceId: String, bundleId: String): Result<Unit>
 
+    // ---- M11: stato "installata" reale, per dispositivo ----
+    /**
+     * Mappa per-dispositivo (UDID → bundle ID installati) costruita solo da
+     * letture reali via installation_proxy: aggiornata a ogni connessione di
+     * un dispositivo associato, dopo ogni installazione riuscita e dopo ogni
+     * disinstallazione riuscita. Persistita in un JSON app-private.
+     */
+    val installedBundles: StateFlow<Map<String, Set<String>>>
+
+    /**
+     * Rilegge l'elenco delle app utente installate sul dispositivo
+     * ([deviceId] = id o UDID) e aggiorna la cache [installedBundles].
+     * Restituisce il numero di bundle ID trovati.
+     */
+    suspend fun refreshInstalledBundles(deviceId: String): Result<Int>
+
     // ---- v2: libreria IPA ----
     suspend fun signOnlyApp(appId: String): Result<IpaApp>
     suspend fun deleteApp(appId: String): Result<Unit>

@@ -148,6 +148,17 @@ class RealSideloadCore(
     private val devicePrefs = ConcurrentHashMap<String, Boolean>()
 
     /**
+     * M11: per-device cache of user-installed bundle IDs (UDID → set),
+     * built exclusively from real installation_proxy lookups. Persisted so
+     * the library badges survive restarts until the next refresh.
+     */
+    private val installedBundlesFile: File = File(appContext.filesDir, "installed_bundles.json")
+    private val installedCache = ConcurrentHashMap<String, MutableSet<String>>()
+    private val _installedBundles = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
+    override val installedBundles: StateFlow<Map<String, Set<String>>> =
+        _installedBundles.asStateFlow()
+
+    /**
      * Registry of known paired Wi-Fi devices (M5.3), persisted so the
      * Wireless screen and the background refresh can find them again after
      * a restart. Keyed by IP; only paired devices with a UDID are kept.
@@ -249,6 +260,7 @@ class RealSideloadCore(
         // enumeration below can fire immediately); small local file, safe
         // to read synchronously.
         loadDevicePrefs()
+        loadInstalledCache()
 
         // Bootstrap (background, never crashes the app): the smoke test
         // proves the native library loads and the FFI pipeline works, then
@@ -379,6 +391,10 @@ class RealSideloadCore(
             )
             publish()
             Log.i(TAG, "dispositivo pronto: udid=${info.udid} paired=${info.paired}")
+            // M11: refresh the installed-apps cache once paired.
+            if (info.paired) {
+                scope.launch { updateInstalledCache(base.id) }
+            }
         } catch (t: Throwable) {
             // The fd is ours: always release the session when Rust refuses.
             Log.e(TAG, "apertura core fallita per ${device.deviceName}", t)
@@ -608,6 +624,10 @@ class RealSideloadCore(
             session = null,
         )
         publish()
+        // M11: refresh the installed-apps cache once paired.
+        if (info.paired) {
+            scope.launch { updateInstalledCache(snapshot.id) }
+        }
         // Persist paired devices only: an unpaired discovery is session-only.
         if (info.paired && info.udid.isNotEmpty()) {
             wirelessRecords[ip] = WirelessRecord(
@@ -715,6 +735,82 @@ class RealSideloadCore(
             Log.e(TAG, "salvataggio device_prefs fallito", t)
         }
     }
+
+    // ---- M11: cache delle bundle ID installate, per dispositivo ----
+
+    /** Loads the installed-bundles cache; corrupt file is preserved. */
+    private fun loadInstalledCache() {
+        try {
+            if (!installedBundlesFile.isFile) return
+            val devices =
+                JSONObject(installedBundlesFile.readText()).optJSONObject("devices") ?: return
+            for (udid in devices.keys()) {
+                val bundles = devices.optJSONArray(udid) ?: continue
+                val set = mutableSetOf<String>()
+                for (i in 0 until bundles.length()) {
+                    bundles.optString(i).takeIf { it.isNotEmpty() }?.let { set.add(it) }
+                }
+                installedCache[udid] = set
+            }
+            publishInstalledBundles()
+        } catch (t: Throwable) {
+            Log.e(TAG, "lettura installed_bundles fallita (file conservato)", t)
+            runCatching {
+                installedBundlesFile.renameTo(File(appContext.filesDir, "installed_bundles.json.corrupt"))
+            }
+        }
+    }
+
+    /** Persists the installed-bundles cache atomically (tmp + rename). */
+    private fun persistInstalledBundles() {
+        try {
+            val devices = JSONObject()
+            for ((udid, bundles) in installedCache) {
+                devices.put(udid, JSONArray(bundles.toList()))
+            }
+            val document = JSONObject()
+                .put("version", INSTALLED_BUNDLES_VERSION)
+                .put("devices", devices)
+            val tmp = File(appContext.filesDir, "installed_bundles.json.tmp")
+            tmp.writeText(document.toString())
+            replaceFile(tmp, installedBundlesFile)
+        } catch (t: Throwable) {
+            Log.e(TAG, "salvataggio installed_bundles fallito", t)
+        }
+    }
+
+    /** Republishes an immutable snapshot of the cache for collectors. */
+    private fun publishInstalledBundles() {
+        _installedBundles.value = installedCache.mapValues { it.value.toSet() }
+    }
+
+    /** Resolves the UDID to key the cache with (falls back to the input id). */
+    private fun udidFor(deviceId: String): String {
+        val udid = findEntry(deviceId)?.snapshot?.udid.orEmpty()
+        return udid.ifEmpty { deviceId.takeIf { it.isNotEmpty() } }.orEmpty()
+    }
+
+    /**
+     * Real lookup of the user apps installed on [deviceId]: replaces the
+     * cache entry for that device and persists the result. Never throws;
+     * failures are logged (the cache keeps the previous value).
+     */
+    private suspend fun updateInstalledCache(deviceId: String): Result<Int> {
+        return listInstalledApps(deviceId, userOnly = true).map { apps ->
+            val udid = udidFor(deviceId)
+            if (udid.isNotEmpty()) {
+                installedCache[udid] = apps.map { it.bundleId }
+                    .filter { it.isNotEmpty() }
+                    .toMutableSet()
+                publishInstalledBundles()
+                persistInstalledBundles()
+            }
+            apps.size
+        }
+    }
+
+    override suspend fun refreshInstalledBundles(deviceId: String): Result<Int> =
+        updateInstalledCache(deviceId)
 
     /** Loads the paired Wi-Fi device registry; corrupt file is preserved. */
     private fun loadWirelessRecords() {
@@ -929,6 +1025,13 @@ class RealSideloadCore(
             try {
                 handle.uninstallApp(bundleId)
                 Log.i(TAG, "app disinstallata da richiesta utente: $bundleId")
+                // M11: the bundle is no longer installed on this device.
+                val udid = entry.snapshot.udid.ifEmpty { deviceId }
+                if (udid.isNotEmpty()) {
+                    installedCache[udid]?.remove(bundleId)
+                    publishInstalledBundles()
+                    persistInstalledBundles()
+                }
                 Result.success(Unit)
             } catch (e: SidekickException) {
                 Log.w(TAG, "disinstallazione $bundleId fallita", e)
@@ -1463,12 +1566,20 @@ class RealSideloadCore(
             ?: File(dir, "original.ipa").takeIf { it.isFile }
     }
 
-    /** Post-install bookkeeping: library status + weekly App ID counter. */
-    private fun markInstalled(appId: String) {
+    /** Post-install bookkeeping: library status + installed cache + quota. */
+    private fun markInstalled(appId: String, deviceId: String) {
         _apps.value = _apps.value.map {
             if (it.id == appId) {
                 it.copy(status = AppStatus.INSTALLED, daysRemaining = 7, hoursRemaining = 168)
             } else it
+        }
+        // M11: record the bundle as installed on the target device.
+        val udid = udidFor(deviceId)
+        val bundleId = _apps.value.firstOrNull { it.id == appId }?.bundleId
+        if (udid.isNotEmpty() && !bundleId.isNullOrEmpty()) {
+            installedCache.getOrPut(udid) { mutableSetOf() }.add(bundleId)
+            publishInstalledBundles()
+            persistInstalledBundles()
         }
         // M9: no optimistic counter bump. The quota now comes from
         // Apple's availableQuantity (Rust enrich), refreshed in the
@@ -1615,7 +1726,7 @@ class RealSideloadCore(
                     bridge,
                     vaultStore
                 )
-                markInstalled(app.id)
+                markInstalled(app.id, deviceId)
                 // M7: close the last reported stage before the final
                 // INSTALLATION done (upload may finish without ever
                 // announcing the installation checkpoint).
@@ -2228,6 +2339,9 @@ class RealSideloadCore(
 
         /** Schema version of device_prefs.json. */
         const val DEVICE_PREFS_VERSION = 1
+
+        /** Schema version of installed_bundles.json (M11). */
+        const val INSTALLED_BUNDLES_VERSION = 1
 
         /** Schema version of wireless_devices.json. */
         const val WIRELESS_REGISTRY_VERSION = 1
