@@ -1,7 +1,9 @@
 package com.example.ui
 
+import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -62,21 +64,24 @@ fun SideKickApp(
     refreshSettingsStore: RefreshSettingsStore,
     modifier: Modifier = Modifier
 ) {
-    val factory = remember(core) {
+    // M10 i18n: application context lets the ViewModels resolve snackbar
+    // and error strings from resources (system locale).
+    val appContext = LocalContext.current.applicationContext
+    val factory = remember(core, appContext) {
         object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 return when {
                     modelClass.isAssignableFrom(DeviceViewModel::class.java) ->
-                        DeviceViewModel(core) as T
+                        DeviceViewModel(core, appContext) as T
                     modelClass.isAssignableFrom(AppsViewModel::class.java) ->
-                        AppsViewModel(core) as T
+                        AppsViewModel(core, appContext) as T
                     modelClass.isAssignableFrom(InstallViewModel::class.java) ->
-                        InstallViewModel(core) as T
+                        InstallViewModel(core, appContext) as T
                     modelClass.isAssignableFrom(WirelessViewModel::class.java) ->
-                        WirelessViewModel(core, refreshSettingsStore) as T
+                        WirelessViewModel(core, refreshSettingsStore, appContext) as T
                     modelClass.isAssignableFrom(AccountViewModel::class.java) ->
-                        AccountViewModel(core) as T
+                        AccountViewModel(core, appContext) as T
                     else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
                 }
             }

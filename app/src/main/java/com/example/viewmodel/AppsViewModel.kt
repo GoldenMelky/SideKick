@@ -1,10 +1,12 @@
 package com.example.viewmodel
 
 import android.net.Uri
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.IpaApp
 import com.example.core.IpaEdits
+import com.example.R
 import com.example.core.SideloadCore
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,7 +32,8 @@ sealed interface AppsUiState {
 }
 
 class AppsViewModel(
-    private val core: SideloadCore
+    private val core: SideloadCore,
+    private val appContext: Context
 ) : ViewModel() {
 
     private val _isImporting = MutableStateFlow(false)
@@ -79,7 +82,7 @@ class AppsViewModel(
             result.onSuccess { app ->
                 _snackbarMessages.emit("${app.displayName} importata nella libreria")
             }.onFailure { err ->
-                _snackbarMessages.emit(err.message ?: "Errore importazione IPA")
+                _snackbarMessages.emit(err.message ?: appContext.getString(R.string.vm_err_import_ipa))
             }
         }
     }
@@ -101,7 +104,7 @@ class AppsViewModel(
             result.onSuccess { app ->
                 _snackbarMessages.emit("${app.displayName} firmata con successo")
             }.onFailure { err ->
-                _snackbarMessages.emit(err.message ?: "Errore firma IPA")
+                _snackbarMessages.emit(err.message ?: appContext.getString(R.string.vm_err_sign_ipa))
             }
         }
     }
@@ -109,9 +112,9 @@ class AppsViewModel(
     fun deleteApp(appId: String) {
         viewModelScope.launch {
             core.deleteApp(appId).onSuccess {
-                _snackbarMessages.emit("App rimossa dalla libreria")
+                _snackbarMessages.emit(appContext.getString(R.string.apps_removed))
             }.onFailure { err ->
-                _snackbarMessages.emit(err.message ?: "Impossibile rimuovere l'app")
+                _snackbarMessages.emit(err.message ?: appContext.getString(R.string.vm_err_remove_app))
             }
         }
     }
@@ -126,10 +129,10 @@ class AppsViewModel(
             val result = core.editIpa(appId, edits)
             _busyAppId.value = null
             result.onSuccess { updated ->
-                _snackbarMessages.emit("Modifiche salvate per ${updated.displayName}")
+                _snackbarMessages.emit(appContext.getString(R.string.apps_edits_saved, updated.displayName))
                 onSaved()
             }.onFailure { err ->
-                _snackbarMessages.emit(err.message ?: "Impossibile salvare le modifiche")
+                _snackbarMessages.emit(err.message ?: appContext.getString(R.string.vm_err_save_edits))
             }
         }
     }
@@ -138,9 +141,9 @@ class AppsViewModel(
         viewModelScope.launch {
             core.resetAppToOriginal(appId).onSuccess { restored ->
                 onRestored(restored)
-                _snackbarMessages.emit("Parametri originali ripristinati")
+                _snackbarMessages.emit(appContext.getString(R.string.apps_params_restored))
             }.onFailure { err ->
-                _snackbarMessages.emit(err.message ?: "Impossibile ripristinare l'app")
+                _snackbarMessages.emit(err.message ?: appContext.getString(R.string.vm_err_restore_app))
             }
         }
     }

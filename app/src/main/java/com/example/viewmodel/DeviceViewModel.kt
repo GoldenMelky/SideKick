@@ -1,10 +1,12 @@
 package com.example.viewmodel
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.Device
 import com.example.core.InstalledApp
 import com.example.core.SimulationControls
+import com.example.R
 import com.example.core.SideloadCore
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,6 +46,7 @@ data class InstalledAppsUiState(
 
 class DeviceViewModel(
     private val core: SideloadCore,
+    private val appContext: Context,
     private val sim: SimulationControls? = core as? SimulationControls
 ) : ViewModel() {
 
@@ -93,9 +96,9 @@ class DeviceViewModel(
             val result = core.pair(deviceId)
             _isPairing.value = false
             result.onSuccess {
-                _events.emit("Dispositivo associato con successo!")
+                _events.emit(appContext.getString(R.string.device_paired_success))
             }.onFailure { err ->
-                _events.emit(err.message ?: "Errore durante l'associazione")
+                _events.emit(err.message ?: appContext.getString(R.string.vm_err_pair))
             }
         }
     }
@@ -110,7 +113,7 @@ class DeviceViewModel(
     }
 
     fun simulateError() {
-        _forcedError.value = "Impossibile aprire l'interfaccia usbmuxd sul bus USB OTG. Controlla il cavo e riprova."
+        _forcedError.value = appContext.getString(R.string.device_usbmuxd_unavailable)
     }
 
     fun clearErrorAndRetry() {
@@ -121,7 +124,7 @@ class DeviceViewModel(
     fun markDeveloperModeEnabled(deviceId: String) {
         viewModelScope.launch {
             core.revealDeveloperMode(deviceId).onFailure { err ->
-                _events.emit(err.message ?: "Impossibile attivare la Modalità sviluppatore")
+                _events.emit(err.message ?: appContext.getString(R.string.vm_err_dev_mode))
             }
         }
     }

@@ -1,12 +1,14 @@
 package com.example.viewmodel
 
 import android.net.Uri
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.Device
 import com.example.core.InstallStage
 import com.example.core.InstallStep
 import com.example.core.IpaApp
+import com.example.R
 import com.example.core.SideloadCore
 import com.example.core.StepState
 import kotlinx.coroutines.Job
@@ -48,7 +50,8 @@ fun defaultInstallSteps(): List<InstallStep> = listOf(
 )
 
 class InstallViewModel(
-    private val core: SideloadCore
+    private val core: SideloadCore,
+    private val appContext: Context
 ) : ViewModel() {
 
     private val _selectedAppId = MutableStateFlow<String?>(null)
@@ -165,9 +168,9 @@ class InstallViewModel(
             val result = core.importIpa(uri)
             result.onSuccess { app ->
                 _selectedAppId.value = app.id
-                _events.emit("${app.displayName} importata e selezionata")
+                _events.emit(appContext.getString(R.string.install_imported_selected, app.displayName))
             }.onFailure { err ->
-                _events.emit(err.message ?: "Errore importazione IPA")
+                _events.emit(err.message ?: appContext.getString(R.string.vm_err_import_ipa))
             }
         }
     }
@@ -179,7 +182,7 @@ class InstallViewModel(
 
         if (!current.signOnlyExport && device == null) {
             viewModelScope.launch {
-                _events.emit("Seleziona un dispositivo associato o abilita 'Firma soltanto'.")
+                _events.emit(appContext.getString(R.string.install_select_device))
             }
             return
         }
@@ -205,11 +208,11 @@ class InstallViewModel(
                         }
                     }
                     _logs.value = _logs.value + "[OUT] IPA firmato esportato in Download/${app.displayName}_signed.ipa"
-                    _events.emit("IPA firmato ed esportato con successo!")
+                    _events.emit(appContext.getString(R.string.install_signed_exported))
                 }.onFailure { err ->
                     _errorMessage.value = err.message
                     _logs.value = _logs.value + "[ERR] ${err.message}"
-                    _events.emit(err.message ?: "Errore durante la firma")
+                    _events.emit(err.message ?: appContext.getString(R.string.vm_err_sign))
                 }
                 _isInstalling.value = false
                 return@launch
@@ -232,7 +235,7 @@ class InstallViewModel(
             }
             _isInstalling.value = false
             if (!hadError) {
-                _events.emit("Installazione completata con successo!")
+                _events.emit(appContext.getString(R.string.install_completed_success))
             }
         }
     }

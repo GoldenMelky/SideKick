@@ -1,11 +1,13 @@
 package com.example.viewmodel
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.background.RefreshSettingsStore
 import com.example.core.Device
 import com.example.core.RefreshStatus
 import com.example.core.RenewalHistoryItem
+import com.example.R
 import com.example.core.SideloadCore
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,7 +47,8 @@ data class WirelessUiState(
  */
 class WirelessViewModel(
     private val core: SideloadCore,
-    private val refreshSettings: RefreshSettingsStore
+    private val refreshSettings: RefreshSettingsStore,
+    private val appContext: Context
 ) : ViewModel() {
 
     private val _isScanning = MutableStateFlow(false)
@@ -116,7 +119,7 @@ class WirelessViewModel(
             val found = core.scanWirelessDevices()
             _isScanning.value = false
             val onlineCount = found.count { it.isOnline }
-            _events.emit("Scansione completata: $onlineCount dispositivi online trovati")
+            _events.emit(appContext.getString(R.string.wireless_scan_done, onlineCount))
         }
     }
 
@@ -124,10 +127,10 @@ class WirelessViewModel(
         viewModelScope.launch {
             val res = core.addManualWirelessDevice(name, ip)
             res.onSuccess { dev ->
-                _events.emit("${dev.name} aggiunto ai dispositivi wireless")
+                _events.emit(appContext.getString(R.string.wireless_device_added, dev.name))
                 onSuccess()
             }.onFailure { err ->
-                _events.emit(err.message ?: "Errore aggiunta dispositivo")
+                _events.emit(err.message ?: appContext.getString(R.string.vm_err_add_device))
             }
         }
     }
@@ -173,9 +176,9 @@ class WirelessViewModel(
             }
             _isRefreshing.value = false
             if (failures > 0) {
-                _events.emit("Rinnovo completato con $failures errori")
+                _events.emit(appContext.getString(R.string.wireless_renew_done_errors, failures))
             } else {
-                _events.emit("Controllo rinnovi completato con successo")
+                _events.emit(appContext.getString(R.string.wireless_renew_done_ok))
             }
         }
     }

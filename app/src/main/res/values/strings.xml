@@ -334,4 +334,34 @@
     <string name="device_apps_refresh">Aggiorna dal dispositivo</string>
     <string name="device_apps_uninstall_confirm_title">Disinstallare le app selezionate?</string>
     <string name="device_apps_uninstall_confirm_body">Verranno disinstallate %1$d app da \"%2$s\". I dati delle app non vengono rimossi.</string>
+
+    <!-- ViewModel snackbar events (M10 i18n) -->
+    <string name="device_paired_success">Dispositivo associato con successo!</string>
+    <string name="install_imported_selected">%1$s importata e selezionata</string>
+    <string name="install_select_device">Seleziona un dispositivo associato o abilita \'Firma soltanto\'.</string>
+    <string name="install_signed_exported">IPA firmato ed esportato con successo!</string>
+    <string name="install_completed_success">Installazione completata con successo!</string>
+    <string name="wireless_scan_done">Scansione completata: %1$d dispositivi online trovati</string>
+    <string name="wireless_device_added">%1$s aggiunto ai dispositivi wireless</string>
+    <string name="wireless_renew_done_errors">Rinnovo completato con %1$d errori</string>
+    <string name="wireless_renew_done_ok">Controllo rinnovi completato con successo</string>
+    <string name="account_signed_in_as">Accesso eseguito come %1$s</string>
+    <string name="account_signout_done">Sessione Apple ID disconnessa</string>
+    <string name="vm_err_import_ipa">Errore importazione IPA</string>
+    <string name="vm_err_sign_ipa">Errore firma IPA</string>
+    <string name="vm_err_remove_app">Impossibile rimuovere l\'app</string>
+    <string name="vm_err_save_edits">Impossibile salvare le modifiche</string>
+    <string name="vm_err_restore_app">Impossibile ripristinare l\'app</string>
+    <string name="vm_err_pair">Errore durante l\'associazione</string>
+    <string name="vm_err_dev_mode">Impossibile attivare la Modalità sviluppatore</string>
+    <string name="vm_err_sign">Errore durante la firma</string>
+    <string name="vm_err_add_device">Errore aggiunta dispositivo</string>
+    <string name="vm_err_signin">Accesso fallito</string>
+    <string name="vm_err_connection">Connessione fallita</string>
+    <string name="vm_err_anisette_test">Test Anisette fallito</string>
+    <string name="vm_err_cert_regen">Errore rigenerazione certificato</string>
+    <string name="apps_removed">App rimossa dalla libreria</string>
+    <string name="apps_edits_saved">Modifiche salvate per %1$s</string>
+    <string name="apps_params_restored">Parametri originali ripristinati</string>
+    <string name="device_usbmuxd_unavailable">Impossibile aprire l\'interfaccia usbmuxd sul bus USB OTG. Controlla il cavo e riprova.</string>
 </resources>

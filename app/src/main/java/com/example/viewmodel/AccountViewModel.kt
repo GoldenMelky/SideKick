@@ -1,5 +1,6 @@
 package com.example.viewmodel
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.AppleAccount
@@ -7,6 +8,7 @@ import com.example.core.SimulationControls
 import kotlinx.coroutines.flow.flowOf
 import com.example.core.LogLevel
 import com.example.core.SessionRestoreStatus
+import com.example.R
 import com.example.core.SideloadCore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -42,6 +44,7 @@ data class AccountUiState(
 
 class AccountViewModel(
     private val core: SideloadCore,
+    private val appContext: Context,
     private val sim: SimulationControls? = core as? SimulationControls
 ) : ViewModel() {
 
@@ -110,9 +113,9 @@ class AccountViewModel(
             _showTwoFactor.value = false
             _isLoggingIn.value = false
             result.onSuccess { acc ->
-                _events.emit("Accesso eseguito come ${acc.email}")
+                _events.emit(appContext.getString(R.string.account_signed_in_as, acc.email))
             }.onFailure { err ->
-                _events.emit(err.message ?: "Accesso fallito")
+                _events.emit(err.message ?: appContext.getString(R.string.vm_err_signin))
             }
         }
     }
@@ -132,7 +135,7 @@ class AccountViewModel(
     fun logout() {
         viewModelScope.launch {
             core.logout()
-            _events.emit("Sessione Apple ID disconnessa")
+            _events.emit(appContext.getString(R.string.account_signout_done))
         }
     }
 
@@ -146,8 +149,8 @@ class AccountViewModel(
                 _anisetteMsg.value = "Server Anisette v3 operativo"
             }.onFailure { err ->
                 _anisetteStatus.value = AnisetteTestStatus.FAILED
-                _anisetteMsg.value = err.message ?: "Connessione fallita"
-                _events.emit(err.message ?: "Test Anisette fallito")
+                _anisetteMsg.value = err.message ?: appContext.getString(R.string.vm_err_connection)
+                _events.emit(err.message ?: appContext.getString(R.string.vm_err_anisette_test))
             }
         }
     }
@@ -165,7 +168,7 @@ class AccountViewModel(
             _isBusyAdvanced.value = true
             val freed = core.clearCache().getOrDefault(0)
             _isBusyAdvanced.value = false
-            _events.emit("Cache svuotata ($freed MB liberati)")
+            _events.emit(appContext.getString(R.string.account_cache_cleared, freed))
         }
     }
 
@@ -175,9 +178,9 @@ class AccountViewModel(
             val res = core.regenerateCertificate()
             _isBusyAdvanced.value = false
             res.onSuccess {
-                _events.emit("Certificato di sviluppo rigenerato (7 giorni)")
+                _events.emit(appContext.getString(R.string.account_cert_regenerated))
             }.onFailure { err ->
-                _events.emit(err.message ?: "Errore rigenerazione certificato")
+                _events.emit(err.message ?: appContext.getString(R.string.vm_err_cert_regen))
             }
         }
     }
@@ -187,7 +190,7 @@ class AccountViewModel(
             _isBusyAdvanced.value = true
             core.resetPairingFiles()
             _isBusyAdvanced.value = false
-            _events.emit("File di associazione ripristinati")
+            _events.emit(appContext.getString(R.string.account_pairing_reset))
         }
     }
 }
