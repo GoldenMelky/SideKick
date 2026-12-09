@@ -51,6 +51,7 @@ import com.example.core.real.uniffi.ipaEdit
 import com.example.core.real.uniffi.ipaParse
 import com.example.core.real.uniffi.openDevice
 import com.example.core.real.uniffi.openDeviceTcp
+import com.example.core.real.uniffi.setPairingCrypto
 import com.example.core.real.uniffi.setLogLevel as rustSetLogLevel
 import com.example.core.real.uniffi.signOnlyApp as rustSignOnlyApp
 import kotlinx.coroutines.CancellationException
@@ -262,6 +263,16 @@ class RealSideloadCore(
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
                 Log.e(TAG, "core nativo non disponibile", t)
+            }
+            // M6.2: register the Keystore crypto for pairing records BEFORE
+            // anything may read/write them (USB attach and Wi-Fi restore
+            // below). Records written before registration stay plaintext
+            // until their next load upgrades them.
+            try {
+                setPairingCrypto(PairingCryptoStore())
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                Log.e(TAG, "registrazione cifratura pairing fallita", t)
             }
             // Wi-Fi re-hydration needs the native library only: run it as a
             // child so it never waits for the (network-bound) session restore.

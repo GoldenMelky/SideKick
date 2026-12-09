@@ -39,6 +39,15 @@ pub use crate::apple_auth::{
 // name from the crate root, exactly like `TwoFactorBridge`.
 pub use crate::vault::VaultBridge;
 
+// M6.2: the pairing crypto bridge trait, same scaffolding resolution.
+pub use crate::pairing::PairingCryptoBridge;
+
+/// M6.2: registers the Keystore-backed crypto used to encrypt pairing
+/// records at rest (UDL `set_pairing_crypto`; scaffolding entry point).
+pub fn set_pairing_crypto(bridge: Box<dyn PairingCryptoBridge>) {
+    crate::pairing::set_crypto_bridge(std::sync::Arc::from(bridge));
+}
+
 // Install surface (M4.4): the scaffolding calls `sign_only_app` and
 // `DeviceHandle::install_app` by bare name and references the
 // `InstallProgressBridge` trait and the `InstallStep` enum by name — all

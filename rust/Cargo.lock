@@ -2957,6 +2957,7 @@ name = "sidekick-core"
 version = "0.1.0"
 dependencies = [
  "android_log-sys",
+ "base64 0.22.1",
  "crc32fast",
  "flate2",
  "idevice",

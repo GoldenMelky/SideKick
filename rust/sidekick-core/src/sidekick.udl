@@ -2,6 +2,11 @@ namespace sidekick {
     /// Smoke-test function: proves the Rust -> Kotlin FFI pipeline end to end.
     string core_version();
 
+    /// M6.2: registers the Keystore-backed crypto used to encrypt pairing
+    /// records at rest. Call once at startup, before any device is opened;
+    /// records stored without it stay plaintext until the next load.
+    void set_pairing_crypto(PairingCryptoBridge bridge);
+
     /// M6.1: sets the minimum level emitted by the "SideKickCore" logcat
     /// tag. Values mirror `log::LevelFilter`: 3 = Info, 4 = Debug,
     /// 5 = Trace (the contract's VERBOSE). Other values fall back to Info.
@@ -283,6 +288,14 @@ callback interface TwoFactorBridge {
 callback interface VaultBridge {
     string? vault_read(string key);
     boolean vault_write(string key, string value);
+};
+
+/// M6.2: Keystore AES-256-GCM crypto for pairing records. Values are
+/// base64-encoded; `aad` is the device UDID. Returns null on any failure —
+/// MUST NEVER throw (JNA callback exceptions do not propagate).
+callback interface PairingCryptoBridge {
+    string? encrypt(string plain_b64, string aad);
+    string? decrypt(string cipher_b64, string aad);
 };
 
 /// One step of the sign+install pipeline (M4.4), in execution order.
