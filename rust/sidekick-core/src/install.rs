@@ -329,6 +329,10 @@ where
         emit(step, percent);
         std::future::ready(())
     };
+    // M7: guarantee the Certificate stage is announced even when the
+    // certificate comes from the cache (the vendored progress may jump
+    // straight past the 0.0-0.1 checkpoint, leaving the stage invisible).
+    emit(InstallStep::Certificate, 0);
     let (signed_dir, _special) = sideloader
         .sign_app(app_dir, Some(team), false, Some(progress_cb), None, None)
         .await?;

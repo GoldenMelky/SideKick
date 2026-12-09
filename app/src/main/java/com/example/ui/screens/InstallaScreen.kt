@@ -48,6 +48,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -736,6 +738,32 @@ private fun PipelineStepperCard(steps: List<InstallStep>) {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             }
                         )
+                        // M7: stages that report a percentage show a real
+                        // Material 3 progress bar instead of relying on the
+                        // spinner alone. progress == 0 (unknown) keeps the
+                        // spinner-only look above.
+                        if (step.state == StepState.RUNNING && step.progress > 0.001f) {
+                            Spacer(Modifier.height(4.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                LinearProgressIndicator(
+                                    progress = { step.progress.coerceIn(0f, 1f) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(6.dp),
+                                    strokeCap = StrokeCap.Round,
+                                    color = ext.info,
+                                    trackColor = MaterialTheme.colorScheme.surfaceVariant
+                                )
+                                Text(
+                                    text = "${(step.progress.coerceIn(0f, 1f) * 100).toInt()}%",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ext.info
+                                )
+                            }
+                        }
                     }
                 }
                 if (index < steps.lastIndex) {

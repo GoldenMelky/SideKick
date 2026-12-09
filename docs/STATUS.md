@@ -85,7 +85,7 @@ M6 design notes:
 
 Order confirmed by the user; do not stop between milestones (user unreachable). Questions/tests go to `docs/FEEDBACK.md` (Italian), summarized at the end. UI rules: Material 3, mirror the current UI style, keep UI code clear and well-commented (another agent may rewrite it).
 
-- [ ] **M7** (punto 1) Install pipeline UI: emit STARTED **and** DONE per stage from the core (Certificado cache hit included), guaranteed stage closure in the UI, `LinearProgressIndicator` with real percentages for Signing/Upload/Installation instead of spinners.
+- [x] **M7** (punto 1) Install pipeline UI: emit STARTED **and** DONE per stage from the core (Certificado cache hit included), guaranteed stage closure in the UI, `LinearProgressIndicator` with real percentages for Signing/Upload/Installation instead of spinners. DONE: Rust emits Certificate 0% up front; Kotlin bridge closes the previous stage (DONE) before each new RUNNING and carries the percent; final close before INSTALLATION done; stepper shows Material 3 `LinearProgressIndicator` + % for running stages with known progress. VERIFIED: gradle green + 51 cargo tests; visual check on device pending (see FEEDBACK).
 - [ ] **M8** (punto 7) Device management: research iTunes-replacement tools (iMazing, 3uTools, Apple Configurator) and decide the cut; implement installed-apps lookup (InstallationProxy), bulk uninstall, per-app storage (house_arrest). Contract: ADD-only allowed.
 - [ ] **M9** (punto 3) Reliable weekly app-id counter: Rust reports "new app id created vs reused", counter persisted with weekly reset, UI shows the real number.
 - [ ] **M10** (punto 9) i18n: extract strings to resources (IT default + EN), error mapper per-locale. Do before the big features.

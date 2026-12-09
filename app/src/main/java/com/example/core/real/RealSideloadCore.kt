@@ -1501,12 +1501,28 @@ class RealSideloadCore(
         val bridge = object : InstallProgressBridge {
             override fun onProgress(step: RustInstallStep, percent: Int) {
                 try {
-                    lastStage = step.toStage()
+                    val newStage = step.toStage()
+                    // M7: close the previous stage before announcing the new
+                    // one — otherwise every started stage stays "running"
+                    // forever in the stepper UI.
+                    if (newStage != lastStage) {
+                        events.trySend(
+                            InstallStep(
+                                stage = lastStage,
+                                state = StepState.DONE,
+                                message = "Completato.",
+                                progress = 1f,
+                                logLine = "[FFI] step ${lastStage.name} completato"
+                            )
+                        )
+                    }
+                    lastStage = newStage
                     events.trySend(
                         InstallStep(
                             stage = lastStage,
                             state = StepState.RUNNING,
                             message = stageMessage(lastStage),
+                            progress = percent.coerceIn(0, 100) / 100f,
                             logLine = "[FFI] install step=${step.name} percent=$percent"
                         )
                     )
@@ -1528,11 +1544,26 @@ class RealSideloadCore(
                     vaultStore
                 )
                 markInstalled(app.id)
+                // M7: close the last reported stage before the final
+                // INSTALLATION done (upload may finish without ever
+                // announcing the installation checkpoint).
+                if (lastStage != InstallStage.INSTALLATION) {
+                    events.send(
+                        InstallStep(
+                            stage = lastStage,
+                            state = StepState.DONE,
+                            message = "Completato.",
+                            progress = 1f,
+                            logLine = "[FFI] step ${lastStage.name} completato"
+                        )
+                    )
+                }
                 events.send(
                     InstallStep(
                         stage = InstallStage.INSTALLATION,
                         state = StepState.DONE,
                         message = "Installazione completata.",
+                        progress = 1f,
                         logLine = "[FFI] install completato per ${app.bundleId}"
                     )
                 )
