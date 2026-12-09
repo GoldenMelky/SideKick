@@ -18,8 +18,8 @@ Full history (M0–M3 research, debugging logs, evidence): `docs/PROGRESS.md` �
 | M1 USB + pairing | DONE, approved | attach, mux, lockdown, pairing, restore, Dev Mode read VERIFIED on iPad. AMFI reveal COMPILES-ONLY. Wi-Fi = flag only |
 | M2 Apple auth + anisette | DONE, VERIFIED on device | login, 2FA (trusted device), team/account type, session restore. Anisette default `https://ani.iloader.app` (`ani.sidestore.io` cannot provision) |
 | M3 IPA library | DONE, VERIFIED on device | import/edit/reset/delete, 3-active-apps limit; synthetic IPAs only |
-| M4 sign + install | IN PROGRESS | see below |
-| M5 Wi-Fi + auto refresh | TODO | |
+| M4 sign + install | DONE, VERIFIED on device | manual iPad test passed 2026-12-08 ("funziona perfettamente") |
+| M5 Wi-Fi + auto refresh | IN PROGRESS | M5.1–M5.2 done |
 | M6 hardening | TODO | Keystore encryption of pairing records/anisette/library, README |
 
 ## Open issues / limitations (carry-over)
@@ -47,8 +47,8 @@ Goal and acceptance: `docs/SPEC.md` § M4. Order of `InstallStep`: APPLE_LOGIN, 
 
 ## M5 — Wi-Fi + automatic refresh (planning approved by the user 2026-12-08)
 
-- [ ] **M5.1** Rust TCP lockdown: generalize the install/sign pipeline over `Box<dyn IdeviceProvider>`; `DeviceHandle` gains a TCP transport; new UDL `open_device_tcp(ip_address, pairing_dir)` matching a stored pairing record by HostID. Host tests where possible.
-- [ ] **M5.2** Kotlin wireless: `scanWirelessDevices` via NsdManager (`_apple-mobdev2._tcp`, resolve + verify over TCP lockdown); `addManualWirelessDevice(name, ip)`; devices list with `ConnectionType.WIFI`.
+- [x] **M5.1** Rust TCP lockdown: generalize the install/sign pipeline over `Box<dyn IdeviceProvider>`; `DeviceHandle` gains a TCP transport; new UDL `open_device_tcp(ip_address, pairing_dir)` matching a stored pairing record by HostID. Host tests where possible. Commit `0f738df`. VERIFIED (50 cargo tests, clippy, gradle compile); TCP happy path COMPILES-ONLY (host tests cover dead-port/malformed-IP only), device check in M5.6.
+- [x] **M5.2** Kotlin wireless: `scanWirelessDevices` via NsdManager (`_apple-mobdev2._tcp`, resolve + verify over TCP lockdown); `addManualWirelessDevice(name, ip)`; devices list with `ConnectionType.WIFI`. `Entry` generalized (stable negative keys for Wi-Fi, nullable `usbDevice`), `toDevice` parameterized by connection type. COMPILES-ONLY: NSD/TCP need real hardware, manual test in M5.6.
 - [ ] **M5.3** `setDeviceAutoRefresh(deviceId, enabled)` + per-device flag persistence (contract already carries `autoRefreshEnabled`).
 - [ ] **M5.4** `refreshAll()`: re-sign + reinstall active apps expiring within N days on reachable auto-refresh devices; fill `renewalHistory`.
 - [ ] **M5.5** Background: WorkManager periodic worker + foreground service (Android 14+ correct type) + POST_NOTIFICATIONS; `RefreshSettingsStore` interface injected from the Application + minimum `WirelessViewModel` change (no `SideloadCore` changes).

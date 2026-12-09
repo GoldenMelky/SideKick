@@ -10,6 +10,8 @@ import android.graphics.BitmapFactory
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.net.Uri
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -47,11 +49,16 @@ import com.example.core.real.uniffi.coreVersion
 import com.example.core.real.uniffi.ipaEdit
 import com.example.core.real.uniffi.ipaParse
 import com.example.core.real.uniffi.openDevice
+import com.example.core.real.uniffi.openDeviceTcp
 import com.example.core.real.uniffi.signOnlyApp as rustSignOnlyApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -61,16 +68,22 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlin.coroutines.resume
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -157,12 +170,15 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
     // ---- open device sessions ----
 
     /**
-     * One entry per physically attached Apple device, keyed by
-     * [UsbDevice.getDeviceId]. `handle`/`session` are null while the device
-     * is only waiting for the USB permission.
+     * One tracked device, one entry per attached Apple device. [key] is the
+     * map key: the USB deviceId for wired devices (positive), a stable
+     * negative value for Wi-Fi ones. `handle`/`session` are null while a
+     * device is only waiting for the USB permission; [usbDevice] is null for
+     * Wi-Fi entries.
      */
     private class Entry(
-        val usbDevice: UsbDevice,
+        val key: Int,
+        val usbDevice: UsbDevice?,
         var snapshot: Device,
         var handle: DeviceHandle?,
         var session: UsbBridge.Session?,
@@ -291,8 +307,9 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
             )
             val info = handle.getDeviceInfo()
             entries[device.deviceId] = Entry(
+                key = device.deviceId,
                 usbDevice = device,
-                snapshot = toDevice(device, info, permissionGranted = true),
+                snapshot = toDevice(info, ConnectionType.USB, "usb-${device.deviceId}", "USB OTG"),
                 handle = handle,
                 session = session,
             )
@@ -331,7 +348,7 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
             architecture = "N/D",
             batteryPercent = -1,
         )
-        entries[device.deviceId] = Entry(device, snapshot, null, null)
+        entries[device.deviceId] = Entry(device.deviceId, device, snapshot, null, null)
         publish()
     }
 
@@ -353,7 +370,15 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
 
     // ---- mapping: Rust DeviceInfo -> contract Device (honest values only) ----
 
-    private fun toDevice(device: UsbDevice, info: DeviceInfo, permissionGranted: Boolean): Device {
+    private fun toDevice(
+        info: DeviceInfo,
+        connectionType: ConnectionType,
+        idFallback: String,
+        lastAddress: String,
+        nameFallback: String = "Dispositivo iOS",
+        permissionGranted: Boolean = true,
+        autoRefreshEnabled: Boolean = false,
+    ): Device {
         val totalGb = info.totalBytes.toFloat() / 1_000_000_000f
         val availableGb = info.availableBytes.toFloat() / 1_000_000_000f
         val usedGb = if (totalGb > 0f) (totalGb - availableGb).coerceAtLeast(0f) else 0f
@@ -368,22 +393,22 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
             else -> "iOS ${info.osVersion}"
         }
         return Device(
-            id = info.udid.ifEmpty { "usb-${device.deviceId}" },
-            name = info.name.ifEmpty { "Dispositivo iOS" },
+            id = info.udid.ifEmpty { idFallback },
+            name = info.name.ifEmpty { nameFallback },
             model = model,
             iosVersion = iosVersion,
             udid = info.udid,
             totalStorageGb = totalGb,
             usedStorageGb = usedGb,
-            connectionType = ConnectionType.USB,
+            connectionType = connectionType,
             isConnected = true,
             isPaired = info.paired,
             usbPermissionGranted = permissionGranted,
             developerModeEnabled = info.developerMode,
             isOnline = true,
             lastSeenText = "Connesso ora",
-            lastAddress = "USB OTG",
-            autoRefreshEnabled = false,
+            lastAddress = lastAddress,
+            autoRefreshEnabled = autoRefreshEnabled,
             ecid = info.ecid,
             serialNumber = info.serialNumber,
             architecture = "N/D",
@@ -396,7 +421,16 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
         val handle = entry.handle ?: return
         try {
             val info = handle.getDeviceInfo()
-            entry.snapshot = toDevice(entry.usbDevice, info, permissionGranted = true)
+            val prev = entry.snapshot
+            entry.snapshot = toDevice(
+                info = info,
+                connectionType = prev.connectionType,
+                idFallback = prev.id,
+                lastAddress = prev.lastAddress,
+                nameFallback = prev.name,
+                permissionGranted = prev.usbPermissionGranted,
+                autoRefreshEnabled = prev.autoRefreshEnabled,
+            )
             publish()
         } catch (t: Throwable) {
             // Keep the previous snapshot; the UI stays consistent.
@@ -412,6 +446,133 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
     private fun publish() {
         _devices.value = entries.values.map { it.snapshot }
     }
+
+    // ---- Wi-Fi (M5): NSD discovery, manual add, tracking ----
+
+    /** Negative map keys for Wi-Fi entries; USB deviceIds are always positive. */
+    private val wirelessKeys = ConcurrentHashMap<String, Int>()
+    private val wirelessKeySeq = AtomicInteger(0)
+
+    /** Stable negative map key for a Wi-Fi device: one per IP address. */
+    private fun wirelessKey(ip: String): Int =
+        wirelessKeys.getOrPut(ip) { -1 - wirelessKeySeq.getAndIncrement() }
+
+    /** Cheap TCP probe before spending time on the full FFI session open. */
+    private fun tcpReachable(ip: String, port: Int, timeoutMs: Int): Boolean =
+        try {
+            Socket().use { it.connect(InetSocketAddress(ip, port), timeoutMs); true }
+        } catch (t: Throwable) {
+            false
+        }
+
+    /** Light syntax check; the Rust side validates the semantics (IPv4/IPv6). */
+    private fun looksLikeIp(value: String): Boolean {
+        if (value.isEmpty() || value.length > 45 || value.any { it.isWhitespace() }) return false
+        if (value.contains(':')) return true // IPv6: Rust validates the syntax
+        val parts = value.split('.')
+        return parts.size == 4 && parts.all { part ->
+            part.isNotEmpty() && part.length <= 3 &&
+                part.all { c -> c in '0'..'9' } && part.toInt() <= 255
+        }
+    }
+
+    /**
+     * Tracks (or replaces) the Wi-Fi entry for [ip]. The caller already
+     * opened and verified [handle]; a stale handle for the same IP, if any,
+     * is shut down first.
+     */
+    private fun trackWireless(
+        ip: String,
+        handle: DeviceHandle,
+        info: DeviceInfo,
+        nameHint: String = "",
+    ): Device {
+        val key = wirelessKey(ip)
+        val snapshot = toDevice(
+            info = info,
+            connectionType = ConnectionType.WIFI,
+            idFallback = "wifi-$ip",
+            lastAddress = "$ip:$WIRELESS_LOCKDOWN_PORT",
+            nameFallback = nameHint.ifEmpty { "Dispositivo Wi-Fi" },
+        )
+        entries[key]?.let { old ->
+            try {
+                old.handle?.shutdown()
+            } catch (t: Throwable) {
+                Log.w(TAG, "chiusura handle Wi-Fi precedente fallita", t)
+            }
+        }
+        entries[key] = Entry(
+            key = key,
+            usbDevice = null,
+            snapshot = snapshot,
+            handle = handle,
+            session = null,
+        )
+        publish()
+        Log.i(TAG, "dispositivo Wi-Fi pronto: udid=${info.udid} paired=${info.paired} ip=$ip")
+        return snapshot
+    }
+
+    /** NSD discovery window: collects services for [windowMs], then stops. */
+    private suspend fun discoverNsd(
+        nsd: NsdManager,
+        serviceType: String,
+        windowMs: Long,
+    ): List<NsdServiceInfo> {
+        val services = ConcurrentHashMap<String, NsdServiceInfo>()
+        val listener = object : NsdManager.DiscoveryListener {
+            override fun onDiscoveryStarted(serviceType: String?) {}
+            override fun onDiscoveryStopped(serviceType: String?) {}
+            override fun onStartDiscoveryFailed(serviceType: String?, errorCode: Int) {
+                Log.w(TAG, "NSD: avvio discovery fallito, errorCode=$errorCode")
+            }
+            override fun onStopDiscoveryFailed(serviceType: String?, errorCode: Int) {}
+            override fun onServiceFound(service: NsdServiceInfo) {
+                services[service.serviceName] = service
+            }
+            override fun onServiceLost(service: NsdServiceInfo) {
+                services.remove(service.serviceName)
+            }
+        }
+        return try {
+            nsd.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, listener)
+            delay(windowMs) // mDNS replies usually arrive within a couple of seconds
+            services.values.toList()
+        } catch (t: Throwable) {
+            Log.w(TAG, "NSD: discoverServices fallito", t)
+            emptyList()
+        } finally {
+            try {
+                nsd.stopServiceDiscovery(listener)
+            } catch (t: Throwable) {
+                Log.w(TAG, "NSD: stopServiceDiscovery fallito", t)
+            }
+        }
+    }
+
+    /** Resolves one NSD service to host+port, or null on failure/timeout. */
+    private suspend fun resolveNsd(nsd: NsdManager, service: NsdServiceInfo): NsdServiceInfo? =
+        withTimeoutOrNull(NSD_RESOLVE_TIMEOUT_MS) {
+            suspendCancellableCoroutine { cont ->
+                val listener = object : NsdManager.ResolveListener {
+                    override fun onServiceResolved(resolved: NsdServiceInfo) {
+                        if (cont.isActive) cont.resume(resolved)
+                    }
+
+                    override fun onResolveFailed(serviceInfo: NsdServiceInfo?, errorCode: Int) {
+                        Log.w(TAG, "NSD: resolve fallito, errorCode=$errorCode")
+                        if (cont.isActive) cont.resume(null)
+                    }
+                }
+                try {
+                    nsd.resolveService(service, listener)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "NSD: resolveService eccezione", t)
+                    if (cont.isActive) cont.resume(null)
+                }
+            }
+        }
 
     // ---- M1 real actions ----
 
@@ -444,7 +605,7 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
                 ?: return@withContext failure("Dispositivo non connesso")
             // Closes the session only; the pairing record stays on disk and
             // the next attach restores it.
-            entries.remove(entry.usbDevice.deviceId)
+            entries.remove(entry.key)
             closeEntry(entry)
             publish()
             Result.success(Unit)
@@ -1188,7 +1349,54 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
         )
     }
 
-    override suspend fun scanWirelessDevices(): List<Device> = emptyList() // M5
+    override suspend fun scanWirelessDevices(): List<Device> =
+        withContext(Dispatchers.IO) {
+            val nsd = appContext.getSystemService(Context.NSD_SERVICE) as? NsdManager
+            if (nsd == null) {
+                Log.w(TAG, "NSD: servizio non disponibile su questo dispositivo")
+                return@withContext emptyList()
+            }
+            val services = discoverNsd(nsd, NSD_MOBDEV2_SERVICE_TYPE, NSD_SCAN_WINDOW_MS)
+            if (services.isEmpty()) {
+                Log.i(TAG, "NSD: nessun servizio $NSD_MOBDEV2_SERVICE_TYPE trovato")
+                return@withContext emptyList()
+            }
+            Log.i(TAG, "NSD: ${services.size} servizi $NSD_MOBDEV2_SERVICE_TYPE trovati, verifica in corso")
+            coroutineScope {
+                services.map { svc ->
+                    async {
+                        val resolved = resolveNsd(nsd, svc) ?: return@async null
+                        val ip = resolved.host?.hostAddress ?: return@async null
+                        if (resolved.port != WIRELESS_LOCKDOWN_PORT) {
+                            Log.i(
+                                TAG,
+                                "NSD: $ip annuncia la porta ${resolved.port} " +
+                                    "(la lockdown usa $WIRELESS_LOCKDOWN_PORT)"
+                            )
+                        }
+                        if (!tcpReachable(ip, WIRELESS_LOCKDOWN_PORT, TCP_PRECHECK_TIMEOUT_MS)) {
+                            Log.i(TAG, "NSD: $ip non raggiungibile sulla porta lockdown, salto")
+                            return@async null
+                        }
+                        val handle = try {
+                            openDeviceTcp(ip, pairingDir.path)
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "NSD: apertura lockdown TCP fallita per $ip", t)
+                            return@async null
+                        }
+                        try {
+                            trackWireless(ip, handle, handle.getDeviceInfo())
+                        } catch (t: Throwable) {
+                            try {
+                                handle.shutdown()
+                            } catch (_: Throwable) {}
+                            Log.w(TAG, "NSD: lettura info fallita per $ip", t)
+                            null
+                        }
+                    }
+                }.awaitAll().filterNotNull().distinctBy { it.udid.ifEmpty { it.id } }
+            }
+        }
 
     override suspend fun testAnisette(url: String): Result<Unit> =
         withContext(Dispatchers.IO) {
@@ -1211,7 +1419,45 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
         notImplemented()
 
     override suspend fun addManualWirelessDevice(name: String, ipAddress: String): Result<Device> =
-        notImplemented()
+        withContext(Dispatchers.IO) {
+            val ip = ipAddress.trim()
+            if (!looksLikeIp(ip)) {
+                return@withContext failure(
+                    "Indirizzo IP non valido. Inserisci l'indirizzo IPv4 del dispositivo, " +
+                        "ad esempio 192.168.1.42."
+                )
+            }
+            if (!tcpReachable(ip, WIRELESS_LOCKDOWN_PORT, TCP_PRECHECK_TIMEOUT_MS)) {
+                return@withContext failure(
+                    "Dispositivo non raggiungibile su $ip:$WIRELESS_LOCKDOWN_PORT. " +
+                        "Controlla di essere sulla stessa rete Wi-Fi e che il dispositivo sia sbloccato."
+                )
+            }
+            var handle: DeviceHandle? = null
+            fun abandon() {
+                try {
+                    handle?.shutdown()
+                } catch (_: Throwable) {}
+            }
+            try {
+                val opened = openDeviceTcp(ip, pairingDir.path)
+                handle = opened
+                val device = trackWireless(ip, opened, opened.getDeviceInfo(), nameHint = name.trim())
+                Result.success(device)
+            } catch (e: SidekickException) {
+                Log.w(TAG, "aggiunta manuale Wi-Fi fallita per $ip: ${e.italianMessage()}")
+                abandon()
+                failure(e.italianMessage())
+            } catch (e: InternalException) {
+                Log.e(TAG, "panic del core durante addManualWirelessDevice", e)
+                abandon()
+                failure("Errore interno del core. Riprova.")
+            } catch (t: Throwable) {
+                Log.w(TAG, "aggiunta manuale Wi-Fi fallita per $ip", t)
+                abandon()
+                failure("Impossibile connettersi al dispositivo via Wi-Fi. Riprova.")
+            }
+        }
 
     override suspend fun signOnlyApp(appId: String): Result<IpaApp> =
         withContext(Dispatchers.IO) {
@@ -1456,6 +1702,21 @@ class RealSideloadCore(context: Context) : SideloadCore, SessionRestoreStatus {
     private companion object {
         const val TAG = "SideKickCore"
         const val KEY_ANISETTE_URL = "anisette_url"
+
+        /** Bonjour type iOS advertises for Wi-Fi lockdown (lockdown port 62078). */
+        const val NSD_MOBDEV2_SERVICE_TYPE = "_apple-mobdev2._tcp."
+
+        /** Lockdown TCP port (mirrors the Rust LOCKDOWN_PORT constant). */
+        const val WIRELESS_LOCKDOWN_PORT = 62078
+
+        /** How long NSD discovery collects services before verification. */
+        const val NSD_SCAN_WINDOW_MS = 5_000L
+
+        /** Per-service NSD resolve timeout. */
+        const val NSD_RESOLVE_TIMEOUT_MS = 4_000L
+
+        /** TCP probe timeout before opening the full FFI session. */
+        const val TCP_PRECHECK_TIMEOUT_MS = 2_500
 
         /** SPEC free-account limit: at most 3 active apps. */
         const val FREE_ACTIVE_APP_LIMIT = 3
