@@ -24,6 +24,7 @@ Full history (M0–M3 research, debugging logs, evidence): `docs/PROGRESS.md` �
 
 ## Open issues / limitations (carry-over)
 
+- **WI-FI CONNECTION PROBLEM (user-reported 2026-12-09, symptoms/details TBD — deferred by the user)**: investigate on a dedicated session. Likely places: Kotlin `RealSideloadCore.kt` (`scanWirelessDevices`, `discoverNsd`/`resolveNsd`, `tcpReachable`, `trackWireless`, `restoreWirelessDevices`); Rust `sidekick-core/src/device.rs` (`new_tcp`, `restore_stored`, `connect_lockdown` — pairing record matched by HostID), `lib.rs` (`open_device_tcp`); iOS side: iPad unlocked + trusted, same subnet vs phone hotspot; capture `adb logcat -s SideKickCore SideKickRefresh` while scanning.
 - 2FA contract: only a code string (no SMS/number selection); `NeedsUnknown2FA` + `SubmitCode` bails.
 - Session restore needs network (`AppleAccount::new` does I/O).
 - `weeklyAppIdsMax` pinned to 10 (`max_quantity` semantics unverified).
@@ -65,3 +66,17 @@ Design decisions already taken (do not re-investigate; if one turns out wrong, r
 - RESOLVED (M4.4): `isideload_vfs::temp_dir` → `/tmp`, not writable on Android; SideKick extracts the IPA itself into the app cache and passes the `.app` dir to `Application::new`.
 - RESOLVED (M4.4): the flow runs on the global auth RUNTIME under `AUTH_LOCK` (Apple calls serialized); the device mutex is held only for the short `mux_session()` lock.
 - RESOLVED (M4.4): no isideload API reads the weekly App ID quota; the 10/week pre-check lives in Kotlin (`weeklyAppIdsUsed`), Apple's rejection maps via `map_isideload_report`.
+
+## M6 — hardening: sub-tasks (one per session)
+
+Goal and acceptance: `docs/SPEC.md` § M6 — Italian error mapping, cancellation, retry with backoff (never against Apple login), log level respected, Keystore encryption of pairing records, README with build steps, `./gradlew testDebugUnitTest` green.
+
+- [ ] **M6.1** Log level respected + cancellation safety: custom dynamic Rust logger (atomic level filter replacing fixed `android_logger` init), UDL `set_log_level`, Kotlin `setLogLevel` implemented (persist + apply at startup + update StateFlow); audit coroutine `catch (t: Throwable)` blocks to rethrow `CancellationException`.
+- [ ] **M6.2** Keystore encryption of pairing records: bridge pattern like `VaultStorage`/`VaultBridge` — Rust `pairing.rs` read/write through a Kotlin-provided AES-GCM crypto callback; plaintext records upgraded on first save. No secrets in logs.
+- [ ] **M6.3** Retry with backoff for Wi-Fi/TCP device connections only (never against Apple endpoints/login) + audit Italian error mapping on all user-facing paths.
+- [ ] **M6.4** README with build steps; `./gradlew testDebugUnitTest assembleDebug` green; cargo tests + clippy green.
+- [ ] **M6.5** DELIVERY per `docs/SPEC.md`, then STOP.
+
+M6 design notes:
+- Contract `LogLevel` = INFO/DEBUG/VERBOSE → Android logcat I/D/V; Rust `log` crate filtered by a `static AtomicU8` checked in a small custom `log::Log` impl writing via `android_log-sys` (keeps the "SideKickCore" tag).
+- Cancellation: the contract has no cancel API; "cancellation" = cooperative cancellation must work (collector cancel → flow stops, no swallowed `CancellationException`, no crashes from late FFI callbacks).
