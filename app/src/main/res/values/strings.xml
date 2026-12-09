@@ -292,6 +292,11 @@
     <string name="store_refresh">Aggiorna catalogo</string>
     <string name="store_empty_sources">Nessuna sorgente. Aggiungi l\'URL di un indice JSON in stile AltStore o Scarlet.</string>
     <string name="store_apps_none">Nessuna app disponibile in questo indice.</string>
+    <string name="back">Indietro</string>
+    <string name="store_search_hint">Cerca nel catalogo</string>
+    <string name="store_manage_sources">Gestisci sorgenti</string>
+    <string name="store_no_results">Nessuna app trovata con questa ricerca.</string>
+    <string name="store_sources_title">Sorgenti dello store</string>
     <string name="store_download">Scarica</string>
     <string name="store_imported">%1$s importata in libreria</string>
     <string name="store_source_added">Sorgente aggiunta: %1$s</string>

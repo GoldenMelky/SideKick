@@ -46,11 +46,11 @@ import com.example.core.SideloadCore
 import com.example.navigation.SideKickRoutes
 import com.example.navigation.SideKickTab
 import com.example.ui.screens.AccountRoute
-import com.example.ui.screens.AppLibraryRoute
+import com.example.ui.screens.AppsAndStoreRoute
 import com.example.ui.screens.DispositivoRoute
 import com.example.ui.screens.EditIpaRoute
 import com.example.ui.screens.InstallaRoute
-import com.example.ui.screens.StoreRoute
+import com.example.ui.screens.StoreSourcesRoute
 import com.example.ui.screens.WirelessRoute
 import com.example.viewmodel.AccountViewModel
 import com.example.viewmodel.AppsViewModel
@@ -213,15 +213,11 @@ fun SideKickApp(
                                 onShowSnackbar = showSnackbar
                             )
                         }
-                        composable(SideKickRoutes.ROUTE_STORE) {
-                            StoreRoute(
-                                viewModel = storeViewModel,
-                                onShowSnackbar = showSnackbar
-                            )
-                        }
                         composable(SideKickRoutes.ROUTE_APP) {
-                            AppLibraryRoute(
-                                viewModel = appsViewModel,
+                            // Item 3: Apps + Store fused tab (TabRow inside).
+                            AppsAndStoreRoute(
+                                appsViewModel = appsViewModel,
+                                storeViewModel = storeViewModel,
                                 onEditApp = { appId ->
                                     navController.navigate(SideKickRoutes.editIpaRoute(appId))
                                 },
@@ -229,7 +225,18 @@ fun SideKickApp(
                                     installViewModel.selectApp(appId)
                                     navigateToTab(SideKickRoutes.ROUTE_INSTALLA)
                                 },
+                                onManageSources = {
+                                    navController.navigate(SideKickRoutes.ROUTE_STORE_SOURCES)
+                                },
                                 onShowSnackbar = showSnackbar
+                            )
+                        }
+                        composable(SideKickRoutes.ROUTE_STORE_SOURCES) {
+                            // Store source management subpage (item 2).
+                            StoreSourcesRoute(
+                                viewModel = storeViewModel,
+                                onShowSnackbar = showSnackbar,
+                                onBack = { navController.popBackStack() }
                             )
                         }
                         composable(SideKickRoutes.ROUTE_INSTALLA) {

@@ -292,6 +292,11 @@
     <string name="store_refresh">Refresh catalog</string>
     <string name="store_empty_sources">No sources yet. Add the URL of a JSON index in AltStore or Scarlet style.</string>
     <string name="store_apps_none">No apps in this index.</string>
+    <string name="back">Back</string>
+    <string name="store_search_hint">Search the catalog</string>
+    <string name="store_manage_sources">Manage sources</string>
+    <string name="store_no_results">No apps match this search.</string>
+    <string name="store_sources_title">Store sources</string>
     <string name="store_download">Download</string>
     <string name="store_imported">%1$s imported into the library</string>
     <string name="store_source_added">Source added: %1$s</string>
