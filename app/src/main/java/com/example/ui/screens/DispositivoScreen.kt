@@ -757,12 +757,12 @@ private fun InstalledAppsCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "App installate",
+                    text = stringResource(R.string.device_apps_title),
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f)
                 )
                 Text(
-                    text = "Mostra sistema",
+                    text = stringResource(R.string.device_apps_show_system),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -785,13 +785,13 @@ private fun InstalledAppsCard(
                         color = ext.danger
                     )
                     TextButton(onClick = { onReloadApps(device.id) }) {
-                        Text("Riprova")
+                        Text(stringResource(R.string.action_retry))
                     }
                 }
 
                 appsState.apps.isEmpty() -> {
                     Text(
-                        text = "Nessuna app trovata su questo dispositivo.",
+                        text = stringResource(R.string.device_apps_empty),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -815,7 +815,7 @@ private fun InstalledAppsCard(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "${appsState.selectedBundleIds.size} selezionate",
+                            text = stringResource(R.string.device_apps_selected_count, appsState.selectedBundleIds.size),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -830,7 +830,7 @@ private fun InstalledAppsCard(
                                     strokeWidth = 2.dp
                                 )
                             } else {
-                                Text("Disinstalla")
+                                Text(stringResource(R.string.device_apps_uninstall))
                             }
                         }
                     }
@@ -841,7 +841,7 @@ private fun InstalledAppsCard(
                 onClick = { onReloadApps(device.id) },
                 enabled = !appsState.isLoading && !appsState.isUninstalling
             ) {
-                Text("Aggiorna dal dispositivo")
+                Text(stringResource(R.string.device_apps_refresh))
             }
         }
     }
@@ -852,11 +852,14 @@ private fun InstalledAppsCard(
             onDismissRequest = {
                 if (!appsState.isUninstalling) confirmUninstall = false
             },
-            title = { Text("Disinstallare le app selezionate?") },
+            title = { Text(stringResource(R.string.device_apps_uninstall_confirm_title)) },
             text = {
                 Text(
-                    "Verranno disinstallate $count app da \"${device.name}\". " +
-                        "I dati delle app non vengono rimossi."
+                    stringResource(
+                        R.string.device_apps_uninstall_confirm_body,
+                        count,
+                        device.name
+                    )
                 )
             },
             confirmButton = {
@@ -864,12 +867,12 @@ private fun InstalledAppsCard(
                     confirmUninstall = false
                     onUninstallSelected(device.id)
                 }) {
-                    Text("Disinstalla", color = ext.danger)
+                    Text(stringResource(R.string.device_apps_uninstall), color = ext.danger)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { confirmUninstall = false }) {
-                    Text("Annulla")
+                    Text(stringResource(R.string.action_cancel))
                 }
             }
         )

@@ -324,4 +324,14 @@
     <string name="core_err_empty_package">Pacchetto firmato vuoto.</string>
     <string name="core_err_mediastore_denied">MediaStore ha rifiutato il nuovo file.</string>
     <string name="core_err_downloads_write">Impossibile scrivere il file in Downloads.</string>
+
+    <!-- Device screen: installed apps card (M8) -->
+    <string name="device_apps_title">App installate</string>
+    <string name="device_apps_show_system">Mostra sistema</string>
+    <string name="device_apps_empty">Nessuna app trovata su questo dispositivo.</string>
+    <string name="device_apps_selected_count">%1$d selezionate</string>
+    <string name="device_apps_uninstall">Disinstalla</string>
+    <string name="device_apps_refresh">Aggiorna dal dispositivo</string>
+    <string name="device_apps_uninstall_confirm_title">Disinstallare le app selezionate?</string>
+    <string name="device_apps_uninstall_confirm_body">Verranno disinstallate %1$d app da \"%2$s\". I dati delle app non vengono rimossi.</string>
 </resources>
