@@ -16,6 +16,8 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
+import androidx.annotation.StringRes
+import com.example.R
 import com.example.background.RefreshSettingsStore
 import com.example.core.AccountType
 import com.example.core.AppleAccount
@@ -390,7 +392,7 @@ class RealSideloadCore(
     private fun trackPlaceholder(device: UsbDevice) {
         val snapshot = Device(
             id = "usb-${device.deviceId}",
-            name = "Dispositivo iOS",
+            name = str(R.string.core_device_fallback),
             model = "N/D",
             iosVersion = "N/D",
             udid = "",
@@ -402,7 +404,7 @@ class RealSideloadCore(
             usbPermissionGranted = false,
             developerModeEnabled = false,
             isOnline = true,
-            lastSeenText = "Connesso ora",
+            lastSeenText = str(R.string.core_seen_now),
             lastAddress = "USB OTG",
             autoRefreshEnabled = false,
             ecid = "N/D",
@@ -437,7 +439,7 @@ class RealSideloadCore(
         connectionType: ConnectionType,
         idFallback: String,
         lastAddress: String,
-        nameFallback: String = "Dispositivo iOS",
+        nameFallback: String = str(R.string.core_device_fallback),
         permissionGranted: Boolean = true,
         autoRefreshEnabled: Boolean = false,
     ): Device {
@@ -468,7 +470,7 @@ class RealSideloadCore(
             usbPermissionGranted = permissionGranted,
             developerModeEnabled = info.developerMode,
             isOnline = true,
-            lastSeenText = "Connesso ora",
+            lastSeenText = str(R.string.core_seen_now),
             lastAddress = lastAddress,
             autoRefreshEnabled = autoRefreshEnabled,
             ecid = info.ecid,
@@ -588,7 +590,7 @@ class RealSideloadCore(
             connectionType = ConnectionType.WIFI,
             idFallback = "wifi-$ip",
             lastAddress = "$ip:$WIRELESS_LOCKDOWN_PORT",
-            nameFallback = nameHint.ifEmpty { "Dispositivo Wi-Fi" },
+            nameFallback = nameHint.ifEmpty { str(R.string.core_device_wifi_fallback) },
         )
         val snapshot = base.copy(autoRefreshEnabled = devicePrefs[base.id] ?: false)
         entries[key]?.let { old ->
@@ -803,7 +805,7 @@ class RealSideloadCore(
             File(pairingDir, "${rec.udid}.plist").isFile
         val base = Device(
             id = rec.udid.ifEmpty { "wifi-${rec.ip}" },
-            name = rec.name.ifEmpty { "Dispositivo Wi-Fi" },
+            name = rec.name.ifEmpty { str(R.string.core_device_wifi_fallback) },
             model = "N/D",
             iosVersion = "N/D",
             udid = rec.udid,
@@ -815,7 +817,7 @@ class RealSideloadCore(
             usbPermissionGranted = true,
             developerModeEnabled = false,
             isOnline = false,
-            lastSeenText = "Non in rete",
+            lastSeenText = str(R.string.core_seen_offline),
             lastAddress = "${rec.ip}:$WIRELESS_LOCKDOWN_PORT",
             autoRefreshEnabled = false,
             ecid = "N/D",
@@ -837,11 +839,9 @@ class RealSideloadCore(
 
     override suspend fun pair(deviceId: String): Result<Unit> = withContext(Dispatchers.IO) {
         val entry = findEntry(deviceId)
-            ?: return@withContext failure("Dispositivo non connesso")
+            ?: return@withContext failure(str(R.string.core_err_device_not_connected))
         val handle = entry.handle
-            ?: return@withContext failure(
-                "Concedi il permesso USB al dispositivo, poi riprova l'abbinamento."
-            )
+            ?: return@withContext failure(str(R.string.core_err_usb_permission))
         try {
             if (!handle.isPaired()) {
                 // Blocks up to ~60 s waiting for the Trust tap on the device.
@@ -851,17 +851,17 @@ class RealSideloadCore(
             Result.success(Unit)
         } catch (e: SidekickException) {
             Log.w(TAG, "pairing fallito", e)
-            failure(e.italianMessage())
+            failure(e.userMessage())
         } catch (e: InternalException) {
             Log.e(TAG, "panic del core durante il pairing", e)
-            failure("Errore interno del core. Riprova.")
+            failure(str(R.string.core_err_internal_retry))
         }
     }
 
     override suspend fun disconnectDevice(deviceId: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             val entry = findEntry(deviceId)
-                ?: return@withContext failure("Dispositivo non connesso")
+                ?: return@withContext failure(str(R.string.core_err_device_not_connected))
             // Closes the session only; the pairing record stays on disk and
             // the next attach restores it.
             entries.remove(entry.key)
@@ -873,19 +873,19 @@ class RealSideloadCore(
     override suspend fun revealDeveloperMode(deviceId: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             val entry = findEntry(deviceId)
-                ?: return@withContext failure("Dispositivo non connesso")
+                ?: return@withContext failure(str(R.string.core_err_device_not_connected))
             val handle = entry.handle
-                ?: return@withContext failure("Dispositivo non connesso")
+                ?: return@withContext failure(str(R.string.core_err_device_not_connected))
             try {
                 handle.revealDeveloperModeOption()
                 refreshSnapshot(entry)
                 Result.success(Unit)
             } catch (e: SidekickException) {
                 Log.w(TAG, "reveal developer mode fallito", e)
-                failure(e.italianMessage())
+                failure(e.userMessage())
             } catch (e: InternalException) {
                 Log.e(TAG, "panic del core durante revealDeveloperMode", e)
-                failure("Errore interno del core. Riprova.")
+                failure(str(R.string.core_err_internal_retry))
             }
         }
 
@@ -896,9 +896,9 @@ class RealSideloadCore(
         userOnly: Boolean
     ): Result<List<InstalledApp>> = withContext(Dispatchers.IO) {
         val entry = findEntry(deviceId)
-            ?: return@withContext failure("Dispositivo non connesso")
+            ?: return@withContext failure(str(R.string.core_err_device_not_connected))
         val handle = entry.handle
-            ?: return@withContext failure("Dispositivo non connesso")
+            ?: return@withContext failure(str(R.string.core_err_device_not_connected))
         try {
             val apps = handle.listInstalledApps(userOnly)
             Result.success(
@@ -913,29 +913,29 @@ class RealSideloadCore(
             )
         } catch (e: SidekickException) {
             Log.w(TAG, "elenco app installate fallito", e)
-            failure(e.italianMessage())
+            failure(e.userMessage())
         } catch (e: InternalException) {
             Log.e(TAG, "panic del core durante listInstalledApps", e)
-            failure("Errore interno del core. Riprova.")
+            failure(str(R.string.core_err_internal_retry))
         }
     }
 
     override suspend fun uninstallApp(deviceId: String, bundleId: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             val entry = findEntry(deviceId)
-                ?: return@withContext failure("Dispositivo non connesso")
+                ?: return@withContext failure(str(R.string.core_err_device_not_connected))
             val handle = entry.handle
-                ?: return@withContext failure("Dispositivo non connesso")
+                ?: return@withContext failure(str(R.string.core_err_device_not_connected))
             try {
                 handle.uninstallApp(bundleId)
                 Log.i(TAG, "app disinstallata da richiesta utente: $bundleId")
                 Result.success(Unit)
             } catch (e: SidekickException) {
                 Log.w(TAG, "disinstallazione $bundleId fallita", e)
-                failure(e.italianMessage())
+                failure(e.userMessage())
             } catch (e: InternalException) {
                 Log.e(TAG, "panic del core durante uninstallApp", e)
-                failure("Errore interno del core. Riprova.")
+                failure(str(R.string.core_err_internal_retry))
             }
         }
 
@@ -949,7 +949,7 @@ class RealSideloadCore(
             Result.success(Unit)
         } catch (t: Throwable) {
             Log.e(TAG, "reset pairing fallito", t)
-            failure("Impossibile cancellare i record di abbinamento.")
+            failure(str(R.string.core_err_delete_pairing_records))
         }
     }
 
@@ -959,7 +959,15 @@ class RealSideloadCore(
     private fun <T> failure(message: String): Result<T> =
         Result.failure(IllegalStateException(message))
 
-    private fun <T> notImplemented(): Result<T> = failure("Non ancora implementato")
+    /**
+     * M10 i18n: resolves a string resource (with optional format args) in
+     * the app locale. All user-facing core errors go through resources so
+     * the whole app switches language with the system locale.
+     */
+    private fun str(@StringRes id: Int, vararg args: Any): String =
+        appContext.getString(id, *args)
+
+    private fun <T> notImplemented(): Result<T> = failure(str(R.string.core_err_not_implemented))
 
     // ---- M3 real actions: IPA library ----
 
@@ -967,7 +975,7 @@ class RealSideloadCore(
         val id = "app-" + UUID.randomUUID().toString().replace("-", "").take(8)
         val dir = appDir(id)
         if (!dir.exists() && !dir.mkdirs()) {
-            return@withContext failure("Impossibile creare lo spazio per l'IPA.")
+            return@withContext failure(str(R.string.core_err_create_ipa_dir))
         }
         val original = File(dir, "original.ipa")
         val staged = File(dir, "original.ipa.tmp")
@@ -977,7 +985,7 @@ class RealSideloadCore(
             val input = appContext.contentResolver.openInputStream(uri)
                 ?: run {
                     dir.deleteRecursively()
-                    return@withContext failure("Impossibile leggere il file IPA selezionato.")
+                    return@withContext failure(str(R.string.core_err_read_ipa))
                 }
             input.use { source ->
                 staged.outputStream().use { target ->
@@ -986,7 +994,7 @@ class RealSideloadCore(
             }
             if (staged.length() == 0L) {
                 dir.deleteRecursively()
-                return@withContext failure("Il file IPA selezionato è vuoto.")
+                return@withContext failure(str(R.string.core_err_ipa_empty))
             }
             replaceFile(staged, original)
             val info = ipaParse(original.path)
@@ -1015,60 +1023,52 @@ class RealSideloadCore(
             Result.success(app)
         } catch (e: SidekickException) {
             dir.deleteRecursively()
-            Log.w(TAG, "import IPA fallito: ${e.italianMessage()}")
+            Log.w(TAG, "import IPA fallito: ${e.userMessage()}")
             failure(
                 if (e is SidekickException.IpaException) {
-                    "Il file selezionato non è un IPA valido."
+                    str(R.string.core_err_import_not_ipa)
                 } else {
-                    e.italianMessage()
+                    e.userMessage()
                 }
             )
         } catch (e: InternalException) {
             dir.deleteRecursively()
             Log.e(TAG, "panic del core durante l'importazione IPA", e)
-            failure("Errore interno del core. Riprova.")
+            failure(str(R.string.core_err_internal_retry))
         } catch (t: Throwable) {
             dir.deleteRecursively()
             Log.e(TAG, "importazione IPA fallita", t)
-            failure("Impossibile importare il file IPA.")
+            failure(str(R.string.core_err_import_ipa))
         }
     }
 
     override suspend fun editIpa(id: String, edits: IpaEdits): Result<IpaApp> =
         withContext(Dispatchers.IO) {
             val current = _apps.value.find { it.id == id }
-                ?: return@withContext failure("App non trovata nella libreria.")
+                ?: return@withContext failure(str(R.string.core_err_app_not_found))
             val dir = appDir(id)
             val original = File(dir, "original.ipa")
             if (!original.isFile) {
-                return@withContext failure(
-                    "File IPA originale mancante: rimuovi l'app e reimportala."
-                )
+                return@withContext failure(str(R.string.core_err_original_ipa_missing))
             }
 
             val displayName = edits.displayName.trim()
             if (displayName.isEmpty()) {
-                return@withContext failure("Il nome visualizzato non può essere vuoto.")
+                return@withContext failure(str(R.string.core_err_empty_display_name))
             }
             if (!edits.autoGenerateBundleId && !isValidBundleId(edits.bundleId.trim())) {
-                return@withContext failure(
-                    "Bundle ID non valido: usa lettere, numeri, punti e trattini (es. com.esempio.app)."
-                )
+                return@withContext failure(str(R.string.core_err_invalid_bundle_id))
             }
             val teamId = _account.value?.teamId.orEmpty()
             if (edits.autoGenerateBundleId && teamId.isBlank()) {
-                return@withContext failure(
-                    "Accedi con l'Apple ID per generare automaticamente il Bundle ID."
-                )
+                return@withContext failure(str(R.string.core_err_signin_for_bundle_id))
             }
 
             val iconUri = edits.iconUri
             val iconTmp = File(dir, "custom_icon.png.tmp")
             if (iconUri != null && !prepareIcon(iconUri, iconTmp)) {
                 iconTmp.delete()
-                return@withContext failure(
-                    "Immagine icona non valida: scegli un'immagine PNG o JPEG."
-                )
+                return@withContext failure(str(R.string.core_err_invalid_icon))
             }
 
             val outputTmp = File(dir, "edited.ipa.tmp")
@@ -1126,26 +1126,26 @@ class RealSideloadCore(
             } catch (e: SidekickException) {
                 outputTmp.delete()
                 iconTmp.delete()
-                Log.w(TAG, "modifica IPA fallita: ${e.italianMessage()}")
+                Log.w(TAG, "modifica IPA fallita: ${e.userMessage()}")
                 failure(
                     when (e) {
                         is SidekickException.IpaException ->
-                            "Impossibile applicare le modifiche: controlla Bundle ID ed entitlement."
-                        is SidekickException.IpaIconUnsupported -> e.italianMessage()
-                        else -> e.italianMessage()
+                            str(R.string.core_err_apply_edits_check)
+                        is SidekickException.IpaIconUnsupported -> e.userMessage()
+                        else -> e.userMessage()
                     }
                 )
             } catch (e: InternalException) {
                 outputTmp.delete()
                 iconTmp.delete()
                 Log.e(TAG, "panic del core durante la modifica IPA", e)
-                failure("Errore interno del core. Riprova.")
+                failure(str(R.string.core_err_internal_retry))
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
                 outputTmp.delete()
                 iconTmp.delete()
                 Log.e(TAG, "modifica IPA fallita", t)
-                failure("Impossibile applicare le modifiche all'IPA.")
+                failure(str(R.string.core_err_apply_ipa_edits))
             }
         }
 
@@ -1360,7 +1360,7 @@ class RealSideloadCore(
             Log.i(TAG, "sessione Apple ripristinata")
         } catch (e: SidekickException) {
             // Honest failure: stay signed out, keep the blob.
-            Log.w(TAG, "ripristino sessione Apple fallito (blob conservato): ${e.italianMessage()}")
+            Log.w(TAG, "ripristino sessione Apple fallito (blob conservato): ${e.userMessage()}")
         } catch (e: InternalException) {
             Log.e(TAG, "panic del core durante il ripristino (blob conservato)", e)
         } catch (t: Throwable) {
@@ -1390,7 +1390,7 @@ class RealSideloadCore(
         onTwoFactor: suspend () -> String
     ): Result<AppleAccount> = withContext(Dispatchers.IO) {
         if (email.isBlank() || password.isEmpty()) {
-            return@withContext failure("Inserisci email e password dell'Apple ID.")
+            return@withContext failure(str(R.string.core_err_email_password_required))
         }
 
         // The 2FA callback runs synchronously on the FFI thread that blocks
@@ -1422,11 +1422,11 @@ class RealSideloadCore(
             Result.success(account)
         } catch (e: SidekickException) {
             // No credentials in the log: the Rust side classifies only.
-            Log.w(TAG, "login Apple fallito: ${e.italianMessage()}")
-            failure(e.italianMessage())
+            Log.w(TAG, "login Apple fallito: ${e.userMessage()}")
+            failure(e.userMessage())
         } catch (e: InternalException) {
             Log.e(TAG, "panic del core durante il login", e)
-            failure("Errore interno del core. Riprova.")
+            failure(str(R.string.core_err_internal_retry))
         }
     }
 
@@ -1443,16 +1443,18 @@ class RealSideloadCore(
         RustInstallStep.INSTALLATION -> InstallStage.INSTALLATION
     }
 
-    /** Italian user-facing message shown while a stage is running. */
-    private fun stageMessage(stage: InstallStage): String = when (stage) {
-        InstallStage.APPLE_LOGIN -> "Verifica della sessione Apple..."
-        InstallStage.CERTIFICATE -> "Recupero del certificato di sviluppo..."
-        InstallStage.APP_ID -> "Registrazione dell'App ID sul portale..."
-        InstallStage.PROVISIONING -> "Download del profilo di provisioning..."
-        InstallStage.SIGNING -> "Firma dell'applicazione..."
-        InstallStage.UPLOAD -> "Trasferimento dell'app sul dispositivo..."
-        InstallStage.INSTALLATION -> "Installazione in corso sul dispositivo..."
-    }
+    /** User-facing message shown while a stage is running (locale-aware). */
+    private fun stageMessage(stage: InstallStage): String = str(
+        when (stage) {
+            InstallStage.APPLE_LOGIN -> R.string.stage_apple_login
+            InstallStage.CERTIFICATE -> R.string.stage_certificate
+            InstallStage.APP_ID -> R.string.stage_app_id
+            InstallStage.PROVISIONING -> R.string.stage_provisioning
+            InstallStage.SIGNING -> R.string.stage_signing
+            InstallStage.UPLOAD -> R.string.stage_upload
+            InstallStage.INSTALLATION -> R.string.stage_installation
+        }
+    )
 
     /** The IPA to sign/install: the edited archive when present, else the original. */
     private fun effectiveIpa(app: IpaApp): File? {
@@ -1513,7 +1515,7 @@ class RealSideloadCore(
         if (app == null || handle == null) {
             fail(
                 InstallStage.APPLE_LOGIN,
-                "App o dispositivo non validi",
+                str(R.string.core_err_device_app_invalid),
                 "[ERR] riferimento appId=$appId deviceId=$deviceId non risolto"
             )
             return@channelFlow
@@ -1521,7 +1523,7 @@ class RealSideloadCore(
         if (account == null || !account.isSignedIn) {
             fail(
                 InstallStage.APPLE_LOGIN,
-                "Accesso Apple ID richiesto",
+                str(R.string.core_err_signin_required),
                 "[ERR] nessuna sessione Apple attiva; impossibile firmare"
             )
             return@channelFlow
@@ -1533,7 +1535,7 @@ class RealSideloadCore(
         if (account.weeklyAppIdsUsed >= account.weeklyAppIdsMax) {
             fail(
                 InstallStage.APP_ID,
-                "Quota settimanale di App ID raggiunta (${account.weeklyAppIdsUsed}/${account.weeklyAppIdsMax}). Riprova dopo il reset settimanale.",
+                str(R.string.core_err_quota_reached, account.weeklyAppIdsUsed, account.weeklyAppIdsMax),
                 "[ERR] quota app id ${account.weeklyAppIdsUsed}/${account.weeklyAppIdsMax}"
             )
             return@channelFlow
@@ -1543,7 +1545,7 @@ class RealSideloadCore(
         if (ipaPath == null) {
             fail(
                 InstallStage.APPLE_LOGIN,
-                "File IPA non trovato per questa app.",
+                str(R.string.core_err_ipa_file_missing),
                 "[ERR] IPA mancante per ${app.id}"
             )
             return@channelFlow
@@ -1558,7 +1560,7 @@ class RealSideloadCore(
         if (sessionBlob == null) {
             fail(
                 InstallStage.APPLE_LOGIN,
-                "Sessione Apple non disponibile. Accedi di nuovo dalla scheda Account.",
+                str(R.string.core_err_session_unavailable),
                 "[ERR] session blob assente o illeggibile"
             )
             return@channelFlow
@@ -1580,7 +1582,7 @@ class RealSideloadCore(
                             InstallStep(
                                 stage = lastStage,
                                 state = StepState.DONE,
-                                message = "Completato.",
+                                message = str(R.string.core_step_completed),
                                 progress = 1f,
                                 logLine = "[FFI] step ${lastStage.name} completato"
                             )
@@ -1622,7 +1624,7 @@ class RealSideloadCore(
                         InstallStep(
                             stage = lastStage,
                             state = StepState.DONE,
-                            message = "Completato.",
+                            message = str(R.string.core_step_completed),
                             progress = 1f,
                             logLine = "[FFI] step ${lastStage.name} completato"
                         )
@@ -1632,7 +1634,7 @@ class RealSideloadCore(
                     InstallStep(
                         stage = InstallStage.INSTALLATION,
                         state = StepState.DONE,
-                        message = "Installazione completata.",
+                        message = str(R.string.core_install_completed),
                         progress = 1f,
                         logLine = "[FFI] install completato per ${app.bundleId}"
                     )
@@ -1643,7 +1645,7 @@ class RealSideloadCore(
                     InstallStep(
                         stage = lastStage,
                         state = StepState.ERROR,
-                        message = e.italianMessage(),
+                        message = e.userMessage(),
                         logLine = "[ERR] install: ${e.message}"
                     )
                 )
@@ -1653,7 +1655,7 @@ class RealSideloadCore(
                     InstallStep(
                         stage = lastStage,
                         state = StepState.ERROR,
-                        message = "Errore interno del core.",
+                        message = str(R.string.core_install_internal),
                         logLine = "[ERR] internal exception"
                     )
                 )
@@ -1664,7 +1666,7 @@ class RealSideloadCore(
                     InstallStep(
                         stage = lastStage,
                         state = StepState.ERROR,
-                        message = "Errore inatteso durante l'installazione.",
+                        message = str(R.string.core_install_unexpected),
                         logLine = "[ERR] ${t.javaClass.simpleName}"
                     )
                 )
@@ -1684,17 +1686,14 @@ class RealSideloadCore(
     override suspend fun setAppActive(appId: String, active: Boolean): Result<Unit> =
         withContext(Dispatchers.IO) {
             val app = _apps.value.find { it.id == appId }
-                ?: return@withContext failure("App non trovata nella libreria.")
+                ?: return@withContext failure(str(R.string.core_err_app_not_found))
             if (app.isActive == active) return@withContext Result.success(Unit)
 
             // Free accounts can keep at most 3 apps active. Until an account
             // is signed in the conservative (free) limit applies.
             val freeAccount = _account.value?.accountType != AccountType.DEVELOPER
             if (active && freeAccount && _apps.value.count { it.isActive } >= FREE_ACTIVE_APP_LIMIT) {
-                return@withContext failure(
-                    "Con un account gratuito puoi tenere attive al massimo " +
-                        "$FREE_ACTIVE_APP_LIMIT app. Disattivane una per continuare."
-                )
+                return@withContext failure(str(R.string.core_err_free_app_limit, FREE_ACTIVE_APP_LIMIT))
             }
 
             val updated = app.copy(isActive = active)
@@ -1724,10 +1723,10 @@ class RealSideloadCore(
             emit(
                 RefreshEvent(
                     deviceId = "none",
-                    deviceName = "Sistema",
-                    appName = "Rinnovo automatico",
+                    deviceName = str(R.string.core_system),
+                    appName = str(R.string.core_auto_renew),
                     status = RefreshStatus.FAILED,
-                    message = "Accesso Apple ID richiesto per il rinnovo automatico.",
+                    message = str(R.string.core_renew_signin_required),
                     timestamp = nowText(),
                 )
             )
@@ -1746,11 +1745,10 @@ class RealSideloadCore(
             emit(
                 RefreshEvent(
                     deviceId = "none",
-                    deviceName = "Sistema",
-                    appName = "Rinnovo automatico",
+                    deviceName = str(R.string.core_system),
+                    appName = str(R.string.core_auto_renew),
                     status = RefreshStatus.FAILED,
-                    message = "Nessun dispositivo raggiungibile con il rinnovo attivo, " +
-                        "oppure nessuna app attiva da rinnovare.",
+                    message = str(R.string.core_renew_no_targets),
                     timestamp = nowText(),
                 )
             )
@@ -1765,7 +1763,7 @@ class RealSideloadCore(
                         deviceName = device.name,
                         appName = app.displayName,
                         status = RefreshStatus.STARTED,
-                        message = "Rinnovo su ${device.name} (${device.lastAddress})...",
+                        message = str(R.string.core_renew_started, device.name, device.lastAddress),
                         timestamp = nowText(),
                     )
                 )
@@ -1781,12 +1779,12 @@ class RealSideloadCore(
                 } catch (t: Throwable) {
                     if (t is CancellationException) throw t
                     Log.w(TAG, "rinnovo di ${app.id} su ${device.name} fallito", t)
-                    lastError = "Errore inatteso durante il rinnovo."
+                    lastError = str(R.string.core_renew_unexpected)
                 }
                 val ok = done && lastError == null
                 val detail = when {
-                    ok -> "App firmata e reinstallata."
-                    else -> lastError ?: "Rinnovo non completato."
+                    ok -> str(R.string.core_renew_success)
+                    else -> lastError ?: str(R.string.core_renew_not_completed)
                 }
                 appendRenewal(device.name, app.displayName, success = ok, detail)
                 emit(
@@ -1883,24 +1881,24 @@ class RealSideloadCore(
     override suspend fun testAnisette(url: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             if (url.isBlank()) {
-                return@withContext failure("Inserisci un URL del servizio anisette.")
+                return@withContext failure(str(R.string.core_err_anisette_url_required))
             }
             try {
                 appleTestAnisette(normalizeAnisetteUrl(url))
                 Result.success(Unit)
             } catch (e: SidekickException) {
-                Log.w(TAG, "test anisette fallito: ${e.italianMessage()}")
-                failure(e.italianMessage())
+                Log.w(TAG, "test anisette fallito: ${e.userMessage()}")
+                failure(e.userMessage())
             } catch (e: InternalException) {
                 Log.e(TAG, "panic del core durante testAnisette", e)
-                failure("Errore interno del core. Riprova.")
+                failure(str(R.string.core_err_internal_retry))
             }
         }
 
     override suspend fun setDeviceAutoRefresh(deviceId: String, enabled: Boolean): Result<Unit> =
         withContext(Dispatchers.IO) {
             if (deviceId.isBlank()) {
-                return@withContext failure("Dispositivo non specificato.")
+                return@withContext failure(str(R.string.core_err_device_not_specified))
             }
             // Persist first: the flag must survive even if the device is not
             // currently tracked (it applies when the device shows up again).
@@ -1919,16 +1917,10 @@ class RealSideloadCore(
         withContext(Dispatchers.IO) {
             val ip = ipAddress.trim()
             if (!looksLikeIp(ip)) {
-                return@withContext failure(
-                    "Indirizzo IP non valido. Inserisci l'indirizzo IPv4 del dispositivo, " +
-                        "ad esempio 192.168.1.42."
-                )
+                return@withContext failure(str(R.string.core_err_invalid_ip))
             }
             if (!tcpReachable(ip, WIRELESS_LOCKDOWN_PORT, TCP_PRECHECK_TIMEOUT_MS)) {
-                return@withContext failure(
-                    "Dispositivo non raggiungibile su $ip:$WIRELESS_LOCKDOWN_PORT. " +
-                        "Controlla di essere sulla stessa rete Wi-Fi e che il dispositivo sia sbloccato."
-                )
+                return@withContext failure(str(R.string.core_err_device_unreachable, ip, WIRELESS_LOCKDOWN_PORT))
             }
             var handle: DeviceHandle? = null
             fun abandon() {
@@ -1942,33 +1934,31 @@ class RealSideloadCore(
                 val device = trackWireless(ip, opened, opened.getDeviceInfo(), nameHint = name.trim())
                 Result.success(device)
             } catch (e: SidekickException) {
-                Log.w(TAG, "aggiunta manuale Wi-Fi fallita per $ip: ${e.italianMessage()}")
+                Log.w(TAG, "aggiunta manuale Wi-Fi fallita per $ip: ${e.userMessage()}")
                 abandon()
-                failure(e.italianMessage())
+                failure(e.userMessage())
             } catch (e: InternalException) {
                 Log.e(TAG, "panic del core durante addManualWirelessDevice", e)
                 abandon()
-                failure("Errore interno del core. Riprova.")
+                failure(str(R.string.core_err_internal_retry))
             } catch (t: Throwable) {
                 Log.w(TAG, "aggiunta manuale Wi-Fi fallita per $ip", t)
                 abandon()
-                failure("Impossibile connettersi al dispositivo via Wi-Fi. Riprova.")
+                failure(str(R.string.core_err_wifi_connect))
             }
         }
 
     override suspend fun signOnlyApp(appId: String): Result<IpaApp> =
         withContext(Dispatchers.IO) {
             val app = _apps.value.find { it.id == appId }
-                ?: return@withContext failure("App non trovata nella libreria.")
+                ?: return@withContext failure(str(R.string.core_err_app_not_found))
             if (_account.value == null) {
-                return@withContext failure("Accesso Apple ID richiesto.")
+                return@withContext failure(str(R.string.core_err_signin_required))
             }
             // The MediaStore export needs API 29+; fail before spending time
             // signing rather than after.
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                return@withContext failure(
-                    "Esportazione in Downloads disponibile solo da Android 10 in su."
-                )
+                return@withContext failure(str(R.string.core_err_downloads_api))
             }
 
             val sessionBlob = try {
@@ -1976,12 +1966,10 @@ class RealSideloadCore(
             } catch (t: Throwable) {
                 Log.e(TAG, "lettura sessione Apple fallita", t)
                 null
-            } ?: return@withContext failure(
-                "Sessione Apple non disponibile. Accedi di nuovo dalla scheda Account."
-            )
+            } ?: return@withContext failure(str(R.string.core_err_session_unavailable))
 
             val ipaPath = effectiveIpa(app)
-                ?: return@withContext failure("File IPA non trovato per questa app.")
+                ?: return@withContext failure(str(R.string.core_err_ipa_file_missing))
 
             // Sign-only has no UI progress channel: technical log only.
             val bridge = object : InstallProgressBridge {
@@ -2002,13 +1990,13 @@ class RealSideloadCore(
                 )
             } catch (e: SidekickException) {
                 Log.w(TAG, "firma fallita: ${e.message}")
-                return@withContext failure(e.italianMessage())
+                return@withContext failure(e.userMessage())
             } catch (e: InternalException) {
                 Log.e(TAG, "panic del core durante la firma", e)
-                return@withContext failure("Errore interno del core durante la firma.")
+                return@withContext failure(str(R.string.core_err_sign_internal))
             } catch (t: Throwable) {
                 Log.e(TAG, "firma inattesa", t)
-                return@withContext failure("Errore inatteso durante la firma.")
+                return@withContext failure(str(R.string.core_err_sign_unexpected))
             }
 
             // The signed .app (and its extraction dir) live next to the IPA
@@ -2025,9 +2013,7 @@ class RealSideloadCore(
                 exportFile.delete()
             } catch (t: Throwable) {
                 Log.e(TAG, "export in Downloads fallito", t)
-                return@withContext failure(
-                    "Firma riuscita ma esportazione in Downloads fallita."
-                )
+                return@withContext failure(str(R.string.core_err_export_failed))
             } finally {
                 val workDir = signedDir.parentFile
                 if (workDir != null &&
@@ -2047,7 +2033,7 @@ class RealSideloadCore(
                 } else it
             }
             signedApp?.let { Result.success(it) }
-                ?: failure("App non trovata nella libreria.")
+                ?: failure(str(R.string.core_err_app_not_found))
         }
 
     /**
@@ -2056,7 +2042,7 @@ class RealSideloadCore(
      */
     private fun zipSignedApp(signedDir: File, target: File) {
         if (!signedDir.isDirectory) {
-            throw IllegalStateException("Pacchetto firmato assente: ${signedDir.path}")
+            throw IllegalStateException(str(R.string.core_err_package_missing, signedDir.path))
         }
         val prefix = "Payload/${signedDir.name}/"
         var entries = 0
@@ -2071,7 +2057,7 @@ class RealSideloadCore(
         }
         if (entries == 0) {
             target.delete()
-            throw IllegalStateException("Pacchetto firmato vuoto.")
+            throw IllegalStateException(str(R.string.core_err_empty_package))
         }
     }
 
@@ -2084,22 +2070,22 @@ class RealSideloadCore(
         }
         val uri = appContext.contentResolver.insert(
             MediaStore.Downloads.EXTERNAL_CONTENT_URI, values
-        ) ?: throw IllegalStateException("MediaStore ha rifiutato il nuovo file.")
+        ) ?: throw IllegalStateException(str(R.string.core_err_mediastore_denied))
         appContext.contentResolver.openOutputStream(uri)?.use { out ->
             ipaFile.inputStream().use { it.copyTo(out) }
         } ?: run {
             appContext.contentResolver.delete(uri, null, null)
-            throw IllegalStateException("Impossibile scrivere il file in Downloads.")
+            throw IllegalStateException(str(R.string.core_err_downloads_write))
         }
         Log.i(TAG, "IPA esportato in Downloads: ${ipaFile.name}")
     }
 
     override suspend fun deleteApp(appId: String): Result<Unit> = withContext(Dispatchers.IO) {
         val app = _apps.value.find { it.id == appId }
-            ?: return@withContext failure("App non trovata nella libreria.")
+            ?: return@withContext failure(str(R.string.core_err_app_not_found))
         val dir = appDir(app.id)
         if (dir.canonicalFile.parentFile != ipaRoot.canonicalFile) {
-            return@withContext failure("Percorso dell'app non valido.")
+            return@withContext failure(str(R.string.core_err_invalid_app_path))
         }
         if (!dir.deleteRecursively()) {
             Log.w(TAG, "cartella IPA non rimossa completamente: ${app.id}")
@@ -2111,13 +2097,11 @@ class RealSideloadCore(
     override suspend fun resetAppToOriginal(appId: String): Result<IpaApp> =
         withContext(Dispatchers.IO) {
             val current = _apps.value.find { it.id == appId }
-                ?: return@withContext failure("App non trovata nella libreria.")
+                ?: return@withContext failure(str(R.string.core_err_app_not_found))
             val dir = appDir(appId)
             val original = File(dir, "original.ipa")
             if (!original.isFile) {
-                return@withContext failure(
-                    "File IPA originale mancante: rimuovi l'app e reimportala."
-                )
+                return@withContext failure(str(R.string.core_err_original_ipa_missing))
             }
             try {
                 // Read the pristine metadata first: if this fails, the edited
@@ -2149,14 +2133,14 @@ class RealSideloadCore(
                 Log.i(TAG, "IPA ripristinata all'originale: ${restored.bundleId}")
                 Result.success(restored)
             } catch (e: SidekickException) {
-                Log.w(TAG, "ripristino IPA fallito: ${e.italianMessage()}")
-                failure("Impossibile rileggere l'IPA originale.")
+                Log.w(TAG, "ripristino IPA fallito: ${e.userMessage()}")
+                failure(str(R.string.core_err_reread_original_ipa))
             } catch (e: InternalException) {
                 Log.e(TAG, "panic del core durante il ripristino IPA", e)
-                failure("Errore interno del core. Riprova.")
+                failure(str(R.string.core_err_internal_retry))
             } catch (t: Throwable) {
                 Log.e(TAG, "ripristino IPA fallito", t)
-                failure("Impossibile ripristinare l'IPA originale.")
+                failure(str(R.string.core_err_restore_original_ipa))
             }
         }
 
@@ -2183,7 +2167,7 @@ class RealSideloadCore(
         withContext(Dispatchers.IO) {
             val trimmed = normalizeAnisetteUrl(url)
             if (trimmed.isEmpty()) {
-                return@withContext failure("L'URL del servizio anisette non può essere vuoto.")
+                return@withContext failure(str(R.string.core_err_anisette_url_empty))
             }
             prefs.edit().putString(KEY_ANISETTE_URL, trimmed).apply()
             _anisetteUrl.value = trimmed
@@ -2204,7 +2188,7 @@ class RealSideloadCore(
                 Result.success(Unit)
             } catch (t: Throwable) {
                 Log.w(TAG, "impostazione livello di log fallita", t)
-                failure("Impossibile impostare il livello di log.")
+                failure(str(R.string.core_err_set_log_level))
             }
         }
 
@@ -2281,6 +2265,32 @@ class RealSideloadCore(
         /** Old default, migrated on load; kept only to recognise it. */
         const val LEGACY_DEFAULT_ANISETTE_URL = "https://ani.sidestore.io"
     }
+
+    /**
+     * M10 i18n: maps Rust error variants to user-facing messages, resolved
+     * from string resources so they follow the system locale (payload-free
+     * by design: the raw Rust message never reaches the user).
+     */
+    private fun SidekickException.userMessage(): String = appContext.getString(
+        when (this) {
+            is SidekickException.UsbException -> R.string.core_err_usb
+            is SidekickException.LockdownException -> R.string.core_err_lockdown
+            is SidekickException.NotPaired -> R.string.core_err_not_paired
+            is SidekickException.TrustPending -> R.string.core_err_trust_pending
+            is SidekickException.TrustDenied -> R.string.core_err_trust_denied
+            is SidekickException.PasswordProtected -> R.string.core_err_passcode_locked
+            is SidekickException.Timeout -> R.string.core_err_timeout
+            is SidekickException.Unsupported -> R.string.core_err_unsupported
+            is SidekickException.AuthException -> R.string.core_err_auth
+            is SidekickException.NetworkException -> R.string.core_err_network_apple
+            is SidekickException.NotSignedIn -> R.string.core_err_not_signed_in
+            is SidekickException.AnisetteException -> R.string.core_err_anisette_unreachable
+            is SidekickException.IpaException -> R.string.core_err_ipa_invalid
+            is SidekickException.IpaIconUnsupported -> R.string.core_err_ipa_icon_unsupported
+            is SidekickException.InvalidArgument -> R.string.core_err_invalid_argument
+            is SidekickException.Internal -> R.string.core_err_internal
+        }
+    )
 }
 
 /**
@@ -2290,39 +2300,3 @@ class RealSideloadCore(
  * and the request failed. Rust normalizes too (defense in depth).
  */
 private fun normalizeAnisetteUrl(raw: String): String = raw.trim().trimEnd('/')
-
-/** Maps Rust error variants to Italian user-facing messages (payload-free by design). */
-private fun SidekickException.italianMessage(): String = when (this) {
-    is SidekickException.UsbException ->
-        "Errore di comunicazione USB: controlla cavo e adattatore OTG, poi riprova."
-    is SidekickException.LockdownException ->
-        "Errore di comunicazione con il dispositivo (lockdown). Ricollegalo e riprova."
-    is SidekickException.NotPaired ->
-        "Dispositivo non abbinato: premi \"Abbinare\" e tocca \"Affidati\" (Trust) sull'iPad."
-    is SidekickException.TrustPending ->
-        "Tempo scaduto in attesa del consenso: tocca \"Affidati\" (Trust) sull'iPad durante la finestra di pairing, poi riprova."
-    is SidekickException.TrustDenied ->
-        "Consenso (Trust) rifiutato sull'iPad: l'abbinamento non può procedere."
-    is SidekickException.PasswordProtected ->
-        "Il dispositivo è protetto da un codice: sbloccalo e riprova l'abbinamento."
-    is SidekickException.Timeout ->
-        "Operazione scaduta. Riprova."
-    is SidekickException.Unsupported ->
-        "Operazione non supportata da questa versione di iOS o dal dispositivo."
-    is SidekickException.AuthException ->
-        "Accesso Apple rifiutato: controlla email e password (e il codice di verifica in due passaggi). Troppi tentativi possono bloccare temporaneamente l'account."
-    is SidekickException.NetworkException ->
-        "Connessione a Apple non riuscita: controlla la rete e riprova."
-    is SidekickException.NotSignedIn ->
-        "Nessun account Apple connesso: accedi prima di procedere."
-    is SidekickException.AnisetteException ->
-        "Servizio anisette non raggiungibile o non valido: controlla l'URL nelle impostazioni e riprova."
-    is SidekickException.IpaException ->
-        "Il file IPA non è valido o è danneggiato."
-    is SidekickException.IpaIconUnsupported ->
-        "L'icona di questa app è compilata in Assets.car: la sostituzione dell'icona non è supportata. Puoi salvare le altre modifiche senza cambiare icona."
-    is SidekickException.InvalidArgument ->
-        "Valore non valido: controlla i dati inseriti (per esempio l'indirizzo IP del dispositivo)."
-    is SidekickException.Internal ->
-        "Errore interno del core: consulta i log per i dettagli."
-}
